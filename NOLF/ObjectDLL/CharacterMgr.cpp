@@ -355,7 +355,9 @@ LTBOOL CCharacterMgr::UpdateSenseInList(CAI* pAI, CAISense* pAISense, CTList<CCh
 	while (pCur)
 	{
 		pChar = *pCur;
-		if ( pChar && !pChar->IsDead() )
+		// VR: never itself. Its own class's list holds it, and with everyone
+		// hostile in a deathmatch (VRBots.cpp) an AI could otherwise see itself.
+		if ( pChar && pChar != (CCharacter*)pAI && !pChar->IsDead() )
 		{
 			// HACK!!!
 			if ( pAISense->GetType() == stHearAllyWeaponFire )
@@ -874,4 +876,28 @@ void CCharacterMgr::ResetAIReactions()
 		}
 	}
 	fclose(fp);
+}
+
+// ----------------------------------------------------------------------- //
+//
+//	ROUTINE:	CCharacterMgr::VRListCharacters()
+//
+//	PURPOSE:	Players, then GOOD and BAD AIs, for the VR bots
+//
+// ----------------------------------------------------------------------- //
+
+int CCharacterMgr::VRListCharacters(CCharacter** apChars, int nMax)
+{
+	CTList<CCharacter*>* apLists[] = { &m_playerList, &m_goodList, &m_badList };
+	int n = 0;
+	for ( int iList = 0 ; iList < 3 ; iList++ )
+	{
+		CCharacter** pCur = apLists[iList]->GetItem(TLIT_FIRST);
+		while ( pCur && n < nMax )
+		{
+			if ( *pCur ) apChars[n++] = *pCur;
+			pCur = apLists[iList]->GetItem(TLIT_NEXT);
+		}
+	}
+	return n;
 }

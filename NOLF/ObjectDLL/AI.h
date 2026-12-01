@@ -86,6 +86,10 @@ class CAI : public CCharacter
 
         void ChangeState(const char* szNextStateMessage, ...);
 
+		// VR bots (VRBots.cpp): how many engine updates this AI has had.
+
+		int			m_nVRUpdates;
+
 		// Senses functions
 
 		LTFLOAT GetSenseUpdateRate() const { return m_fSenseUpdateRate; }

@@ -5,6 +5,7 @@
 #include "AIPath.h"
 #include "FastHeap.h"
 #include "WorldProperties.h"
+#include "VRNav.h"
 
 // Globals
 
@@ -62,6 +63,13 @@ void CAIVolumeMgr::Init()
 		}
 	}
 
+	// Boxes built from the map itself (VRNav.cpp, multiplayer only), added
+	// after the map's own volumes. Built now, while those still exist.
+
+	int32 cMapVolumes = m_cVolumes;
+	int32 cNavVolumes = VRNav_Generate(cMapVolumes);
+	m_cVolumes += cNavVolumes;
+
 	if ( 0 == m_cVolumes ) return;
 
 	m_aVolumes = debug_newa(CAIVolume, m_cVolumes);
@@ -102,6 +110,15 @@ void CAIVolumeMgr::Init()
 		}
 	}
 
+	{for ( int32 iNav = 0 ; iNav < cNavVolumes ; iNav++ )
+	{
+		char szName[32];
+		sprintf(szName, "VRNav%d", iNav);
+		LTVector vMin, vMax;
+		VRNav_GetBox(iNav, vMin, vMax);
+		m_aVolumes[cMapVolumes + iNav].InitBox(cMapVolumes + iNav, szName, vMin, vMax);
+	}}
+
 	// Build the neighboring connections
 
 	int32 cTotalNeighbors = 0;
@@ -116,7 +133,12 @@ void CAIVolumeMgr::Init()
 		{
 			if ( iVolume != iNeighborVolume )
 			{
-				if ( m_aVolumes[iVolume].Intersects(m_aVolumes[iNeighborVolume]) )
+				// Two generated boxes join where someone can walk across (they
+				// touch on both sides of a thin wall too); anything else as before.
+
+				LTBOOL bBothNav = iVolume >= cMapVolumes && iNeighborVolume >= cMapVolumes;
+				if ( bBothNav ? VRNav_Linked(iVolume - cMapVolumes, iNeighborVolume - cMapVolumes)
+							  : m_aVolumes[iVolume].Intersects(m_aVolumes[iNeighborVolume]) )
 				{
 /*					char szDebug[128];
 					sprint32f(szDebug, "%s neighbors %s", m_aVolumes[iVolume].GetName(), m_aVolumes[iNeighborVolume].GetName());

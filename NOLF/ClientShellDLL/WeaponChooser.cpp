@@ -466,22 +466,65 @@ void CAmmoChooser::Draw()
 
 #include "PlayerStats.h"
 #include "VRLog.h"
+#include "VRShared.h"
+#include "VRPhysical.h"
+#include "VRPrims.h"
+#include "VRTimeWarp.h"
+#include "VRWheelSizes.h"
 #include <math.h>
 
 extern VarTrack g_vtVRMenuBigSubs;
 extern VarTrack g_vtVRWheelSize;
+
+namespace
+{
+	const float kWheelWorldPerMetre = 58.75f;
+
+	double WheelRealSeconds()
+	{
+		LARGE_INTEGER q, f;
+		QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
+		return (double)q.QuadPart / (double)(f.QuadPart ? f.QuadPart : 1);
+	}
+
+	const VRWheelSize* WheelSizeOf(const char* szModel)
+	{
+		if (!szModel || !szModel[0]) return LTNULL;
+		for (int i = 0; i < (int)(sizeof(kVRWheelSizes) / sizeof(kVRWheelSizes[0])); ++i)
+			if (!_stricmp(kVRWheelSizes[i].szModel, szModel)) return &kVRWheelSizes[i];
+		return LTNULL;
+	}
+
+	// The ring's radius in metres: room for eight at 12 cm, wider past that (Doom VR's rule).
+	float WheelRadius(int nSlots)
+	{
+		const float fSize = (g_vtVRWheelSize.GetFloat(1.0f) > 0.1f) ? g_vtVRWheelSize.GetFloat(1.0f) : 1.0f;
+		return (0.12f + 0.014f * (float)(nSlots > 8 ? nSlots - 8 : 0)) * fSize;
+	}
+}
 
 CVRWeaponWheel::CVRWeaponWheel()
 {
 	m_bIsOpen = LTFALSE;
 	m_nSlots = 0;
 	m_nHighlight = -1;
+	m_bTwoRings = false;
+	m_nRingCount[0] = m_nRingCount[1] = 0;
 	m_bDeflected = LTFALSE;
 	m_hName = LTNULL;
 	m_fOpenTime = 0.0f;
+	m_b3D = false;
+	m_fOpenReal = 0.0;
+	m_bClickWas = m_bToggled = m_bReached = false;
+	m_hNameSurf = LTNULL;
+	m_nNameW = m_nNameH = 0;
+	m_nNameFor = -1;
+	for (int a = 0; a < 3; ++a) m_fCentre[a] = m_fAcross[a] = m_fToward[a] = 0.0f;
 	for (int i = 0; i < VRWHEEL_MAX_SLOTS; i++)
 	{
 		m_nWeapon[i] = 0; m_hSurf[i] = LTNULL; m_nSurfW[i] = m_nSurfH[i] = 0;
+		m_hModel[i] = LTNULL; m_fBoxLen[i] = 0.0f;
+		m_fBoxC[i][0] = m_fBoxC[i][1] = m_fBoxC[i][2] = 0.0f;
 	}
 }
 
@@ -496,8 +539,12 @@ void CVRWeaponWheel::Init()
 
 void CVRWeaponWheel::Term()
 {
+	if (m_bIsOpen) VRTimeWarp_SetScale(1.0f);
 	FreeSurfaces();
+	FreeModels();
 	if (m_hName) { g_pLTClient->FreeString(m_hName); m_hName = LTNULL; }
+	if (m_hNameSurf) { g_pLTClient->DeleteSurface(m_hNameSurf); m_hNameSurf = LTNULL; }
+	m_nNameFor = -1;
 	m_bIsOpen = LTFALSE;
 }
 
@@ -510,6 +557,14 @@ void CVRWeaponWheel::FreeSurfaces()
 	m_nSlots = 0;
 }
 
+void CVRWeaponWheel::FreeModels()
+{
+	for (int i = 0; i < VRWHEEL_MAX_SLOTS; i++)
+	{
+		if (m_hModel[i]) { g_pLTClient->DeleteObject(m_hModel[i]); m_hModel[i] = LTNULL; }
+	}
+}
+
 LTBOOL CVRWeaponWheel::Open()
 {
 	if (m_bIsOpen) return LTTRUE;
@@ -518,10 +573,33 @@ LTBOOL CVRWeaponWheel::Open()
 	if (!pStats) return LTFALSE;
 
 	FreeSurfaces();
+	FreeModels();
+
+	// IN THE ROOM when the headset is live: round the gun hand, across the way the head
+	// faces, upright, facing the player.
+	m_b3D = false;
+	const VRSharedState& st = VRShared::State();
+	if (VRShared::IsLive() && st.Hands[1].nActive && GetConsoleFloat("VRWheel3D", 1.0f) > 0.0f)
+	{
+		m_fCentre[0] = st.Hands[1].fPosX; m_fCentre[1] = st.Hands[1].fPosY; m_fCentre[2] = st.Hands[1].fPosZ;
+		float n[3] = { st.fHeadPosX - m_fCentre[0], 0.0f, st.fHeadPosZ - m_fCentre[2] };
+		float fL = (float)sqrt(n[0] * n[0] + n[2] * n[2]);
+		if (fL < 0.05f)
+		{
+			// the hand right under the eyes: face the way the head looks instead
+			const float y = st.fHeadYawDeg * 0.01745329f;
+			n[0] = (float)sin(y); n[2] = (float)cos(y); fL = 1.0f;
+		}
+		m_fToward[0] = n[0] / fL; m_fToward[1] = 0.0f; m_fToward[2] = n[2] / fL;
+		// the player's right, looking along -toward with the room's up: (up x toward)
+		m_fAcross[0] = m_fToward[2]; m_fAcross[1] = 0.0f; m_fAcross[2] = -m_fToward[0];
+		m_b3D = true;
+	}
 
 	// Every weapon the player carries that has a command id, in id order -
 	// the same set the chooser walks with next/previous.
 	const int nNum = g_pWeaponMgr->GetNumWeapons();
+	int nModels = 0;
 	for (int id = 0; id < nNum && m_nSlots < VRWHEEL_MAX_SLOTS; id++)
 	{
 		if (!pStats->HaveWeapon((uint8)id)) continue;
@@ -536,18 +614,55 @@ LTBOOL CVRWeaponWheel::Open()
 			g_pLTClient->OptimizeSurface(m_hSurf[k], SETRGB_T(255,0,255));
 			g_pLTClient->GetSurfaceDims(m_hSurf[k], &m_nSurfW[k], &m_nSurfH[k]);
 		}
+		// ITS OWN 3D MODEL, the one the inventory screens show, sized from the box measured
+		// from the game's files (the engine cannot say how big a model is).
+		const VRWheelSize* pSz = m_b3D ? WheelSizeOf(pW->szInterfaceModel) : LTNULL;
+		if (pSz)
+		{
+			float fLen = 0.0f;
+			for (int a = 0; a < 3; ++a)
+			{
+				m_fBoxC[k][a] = 0.5f * (pSz->lo[a] + pSz->hi[a]);
+				if (pSz->hi[a] - pSz->lo[a] > fLen) fLen = pSz->hi[a] - pSz->lo[a];
+			}
+			m_fBoxLen[k] = fLen;
+			ObjectCreateStruct cs;
+			INIT_OBJECTCREATESTRUCT(cs);
+			cs.m_ObjectType = OT_MODEL;
+			SAFE_STRCPY(cs.m_Filename, pW->szInterfaceModel);
+			SAFE_STRCPY(cs.m_SkinName, pW->szInterfaceSkin);
+			cs.m_Flags = FLAG_VISIBLE | FLAG_NOLIGHT | FLAG_FOGDISABLE;
+			m_hModel[k] = (fLen > 0.01f) ? g_pLTClient->CreateObject(&cs) : LTNULL;
+			if (m_hModel[k])
+			{
+				// The hand-held models open on their "World" animation, which turns them 90
+				// degrees onto their side (the pose for lying on the floor). The inventory
+				// screens play "Interface" - the bind pose, upright - and so does the wheel.
+				const uint32 dwAni = g_pLTClient->GetAnimIndex(m_hModel[k], "Interface");
+				if (dwAni != INVALID_MODEL_ANIM) g_pLTClient->SetModelAnimation(m_hModel[k], dwAni);
+				++nModels;
+			}
+		}
 	}
 
 	if (m_nSlots < 1) { VRLog::Msg("VR wheel: nothing to choose from"); return LTFALSE; }
+	SplitRings();
 
-	// Start on the weapon in the hand, so a click-click is a no-op.
+	// In the room nothing is chosen until the hand or the stick says so (a let-go in
+	// place takes nothing); on the HUD it starts on the weapon in hand, so a
+	// click-click is a no-op.
 	m_nHighlight = -1;
 	const int nCur = g_pGameClientShell->GetWeaponModel()->GetWeaponId();
-	for (int k = 0; k < m_nSlots; k++)
-		if (m_nWeapon[k] == nCur) m_nHighlight = k;
+	if (!m_b3D)
+		for (int k = 0; k < m_nSlots; k++)
+			if (m_nWeapon[k] == nCur) m_nHighlight = k;
 	m_bDeflected = LTFALSE;
 	m_bIsOpen = LTTRUE;
 	m_fOpenTime = g_pLTClient->GetTime();
+	m_fOpenReal = WheelRealSeconds();
+	m_bClickWas = true;
+	m_bToggled = m_bReached = false;
+	m_nNameFor = -1;
 	if (m_hName) { g_pLTClient->FreeString(m_hName); m_hName = LTNULL; }
 	if (m_nHighlight >= 0)
 	{
@@ -555,7 +670,17 @@ LTBOOL CVRWeaponWheel::Open()
 		if (pW) m_hName = g_pLTClient->FormatString(pW->nNameId);
 	}
 	g_pClientSoundMgr->PlayInterfaceSound((char*)g_pInterfaceResMgr->GetSoundSelect());
-	VRLog::Msg("VR wheel: open with %d weapons, in hand %d", m_nSlots, nCur);
+
+	// SLOW MOTION while it is open, as Doom VR's (single player only: a client
+	// cannot slow a server it does not run).
+	const float fSlow = GetConsoleFloat("VRWheelSlowmo", 0.3f);
+	const bool bSlow = !g_pGameClientShell->IsMultiplayerGame() && fSlow < 0.999f;
+	if (bSlow) VRTimeWarp_SetScale(fSlow);
+
+	if (m_bTwoRings) VRLog::Msg("VR wheel: two rings, %d guns inside and %d gadgets outside", m_nRingCount[0], m_nRingCount[1]);
+	VRLog::Msg("VR wheel: open with %d weapons (%d as 3D models), in hand %d, %s, %s", m_nSlots, nModels, nCur,
+		m_b3D ? "in the room round the gun hand" : "on the HUD", bSlow ? "game slowed" : "game at full speed");
+	if (m_b3D) Place3D();
 	return LTTRUE;
 }
 
@@ -563,6 +688,7 @@ void CVRWeaponWheel::Close(LTBOOL bSelect)
 {
 	if (!m_bIsOpen) return;
 	m_bIsOpen = LTFALSE;
+	VRTimeWarp_SetScale(1.0f);
 	if (bSelect && m_nHighlight >= 0 && m_nHighlight < m_nSlots)
 	{
 		const int nId = m_nWeapon[m_nHighlight];
@@ -573,7 +699,22 @@ void CVRWeaponWheel::Close(LTBOOL bSelect)
 	}
 	else VRLog::Msg("VR wheel: closed without a choice");
 	FreeSurfaces();
+	FreeModels();
 	if (m_hName) { g_pLTClient->FreeString(m_hName); m_hName = LTNULL; }
+}
+
+void CVRWeaponWheel::SetHighlight(int k, bool bTick)
+{
+	if (k == m_nHighlight) return;
+	m_nHighlight = k;
+	if (m_hName) { g_pLTClient->FreeString(m_hName); m_hName = LTNULL; }
+	if (k >= 0)
+	{
+		WEAPON* pW = g_pWeaponMgr->GetWeapon(m_nWeapon[k]);
+		if (pW) m_hName = g_pLTClient->FormatString(pW->nNameId);
+		g_pClientSoundMgr->PlayInterfaceSound((char*)g_pInterfaceResMgr->GetSoundChange());
+		if (bTick && GetConsoleFloat("VRHaptics", 1.0f) > 0.0f) VRShared::Haptic(1, 0.3f, 15.0f);
+	}
 }
 
 void CVRWeaponWheel::Update(float fStickX, float fStickY)
@@ -599,14 +740,7 @@ void CVRWeaponWheel::Update(float fStickX, float fStickY)
 		const float fStep = 6.2831853f / (float)m_nSlots;
 		int k = (int)floor((fAng + fStep * 0.5f) / fStep) % m_nSlots;
 		if (k < 0) k += m_nSlots;
-		if (k != m_nHighlight)
-		{
-			m_nHighlight = k;
-			if (m_hName) { g_pLTClient->FreeString(m_hName); m_hName = LTNULL; }
-			WEAPON* pW = g_pWeaponMgr->GetWeapon(m_nWeapon[k]);
-			if (pW) m_hName = g_pLTClient->FormatString(pW->nNameId);
-			g_pClientSoundMgr->PlayInterfaceSound((char*)g_pInterfaceResMgr->GetSoundChange());
-		}
+		SetHighlight(k, true);
 		m_bDeflected = LTTRUE;
 	}
 	else if (fMag < 0.25f && m_bDeflected)
@@ -616,9 +750,215 @@ void CVRWeaponWheel::Update(float fStickX, float fStickY)
 	}
 }
 
+void CVRWeaponWheel::UpdateReach(LTBOOL bClickHeld)
+{
+	if (!m_bIsOpen) return;
+	if (m_b3D)
+	{
+		// THE HAND'S REACH: toward a weapon lights it; back in the middle (6 cm) takes
+		// nothing, once the hand has been out.
+		const VRSharedState& st = VRShared::State();
+		if (st.Hands[1].nActive)
+		{
+			const float d[3] = { st.Hands[1].fPosX - m_fCentre[0], st.Hands[1].fPosY - m_fCentre[1], st.Hands[1].fPosZ - m_fCentre[2] };
+			const float x = d[0] * m_fAcross[0] + d[2] * m_fAcross[2], y = d[1];
+			const float r = (float)sqrt(x * x + y * y);
+			const float fDead = GetConsoleFloat("VRWheelDead", 0.06f);
+			if (r >= fDead)
+			{
+				m_bReached = true;
+				float fAng = (float)atan2((double)x, (double)y);		// 0 = up, +ve = the player's right
+				if (fAng < 0.0f) fAng += 6.2831853f;
+				// TWO RINGS: past the middle of the gap between them is the outer one.
+				const int nRing = (m_bTwoRings && r > 0.5f * (RingRadius(0) + RingRadius(1))) ? 1 : 0;
+				const int k = SlotAt(nRing, fAng);
+				if (k >= 0) SetHighlight(k, true);
+			}
+			else if (m_bReached && !m_bDeflected) SetHighlight(-1, false);
+		}
+	}
+	// THE LET-GO: after a hold, or once the hand or the stick has chosen, it takes the
+	// lit weapon (or nothing). A quick click with nothing chosen leaves the ring open.
+	if (m_bClickWas && !bClickHeld)
+	{
+		const double fHeld = WheelRealSeconds() - m_fOpenReal;
+		if (m_bToggled) { /* the second click's own release: nothing more */ }
+		else if (fHeld >= 0.3 || m_bReached || m_nHighlight >= 0) { m_bClickWas = false; Close(LTTRUE); return; }
+		else
+		{
+			m_bToggled = true;
+			VRLog::Msg("VR wheel: a quick click - left open (choose with the hand, the stick, the trigger or a click)");
+		}
+	}
+	m_bClickWas = bClickHeld ? true : false;
+	if (m_bIsOpen && m_b3D) Place3D();
+}
+
+void CVRWeaponWheel::SplitRings()
+{
+	m_bTwoRings = false;
+	m_nRingCount[0] = m_nRingCount[1] = 0;
+	int nGadgets = 0;
+	bool bGadget[VRWHEEL_MAX_SLOTS];
+	for (int k = 0; k < m_nSlots; ++k)
+	{
+		// The same split as the holsters (VRPhysical CategoryOf): gadgets, perfumes, and
+		// the thrown things (the coin, the lipsticks).
+		WEAPON* pW = g_pWeaponMgr->GetWeapon(m_nWeapon[k]);
+		bGadget[k] = pW && (pW->bGadget || pW->nAniType == 3 || !_strnicmp(pW->szName, "Perfume", 7));
+		if (bGadget[k]) ++nGadgets;
+	}
+	const int nOne = (int)GetConsoleFloat("VRWheelOneRing", 12.0f);
+	m_bTwoRings = m_b3D && m_nSlots > nOne && nGadgets > 0 && nGadgets < m_nSlots;
+	for (int k = 0; k < m_nSlots; ++k)
+	{
+		const int g = (m_bTwoRings && bGadget[k]) ? 1 : 0;
+		m_nRingOf[k] = g;
+		m_nRingIdx[k] = m_nRingCount[g]++;
+	}
+}
+
+// The inner ring as one ring always was (Doom VR's rule); the outer one at least
+// 9 cm further out, wider again for many gadgets.
+float CVRWeaponWheel::RingRadius(int nRing) const
+{
+	if (!m_bTwoRings) return WheelRadius(m_nSlots);
+	const float fIn = WheelRadius(m_nRingCount[0]);
+	if (nRing == 0) return fIn;
+	const float fSize = (g_vtVRWheelSize.GetFloat(1.0f) > 0.1f) ? g_vtVRWheelSize.GetFloat(1.0f) : 1.0f;
+	const float fOut = WheelRadius(m_nRingCount[1]) + 0.03f * fSize;
+	return (fOut > fIn + 0.09f * fSize) ? fOut : fIn + 0.09f * fSize;
+}
+
+// The slot round one ring at an angle (0 up, clockwise), as a slot number.
+int CVRWeaponWheel::SlotAt(int nRing, float fAng) const
+{
+	const int n = m_bTwoRings ? m_nRingCount[nRing] : m_nSlots;
+	if (n < 1) return -1;
+	const float fStep = 6.2831853f / (float)n;
+	int i = (int)floor((fAng + fStep * 0.5f) / fStep) % n;
+	if (i < 0) i += n;
+	if (!m_bTwoRings) return i;
+	for (int k = 0; k < m_nSlots; ++k)
+		if (m_nRingOf[k] == nRing && m_nRingIdx[k] == i) return k;
+	return -1;
+}
+
+void CVRWeaponWheel::Place3D()
+{
+	const float fROuter = RingRadius(m_bTwoRings ? 1 : 0);
+	const float fRMid = m_bTwoRings ? 0.5f * (RingRadius(0) + RingRadius(1)) : 0.0f;
+	const float up[3] = { 0.0f, 1.0f, 0.0f };
+	const LTVector vAcross = VRPhysical::RoomDirToWorld(m_fAcross);
+	const LTVector vUp = VRPhysical::RoomDirToWorld(up);
+	const float fModelLen = GetConsoleFloat("VRWheelModelLength", 0.11f) * kWheelWorldPerMetre;
+
+	// THE DISC behind the weapons, the lit slice, the hub: a few centimetres back from
+	// the ring's plane so the models stand in front of them.
+	{
+		float p[3];
+		for (int a = 0; a < 3; ++a) p[a] = m_fCentre[a] - m_fToward[a] * 0.03f;
+		LTVector vC;
+		if (VRPhysical::RoomToWorld(p, vC))
+		{
+			static const float kDisc[3] = { 0.04f, 0.05f, 0.07f }, kHub[3] = { 0.22f, 0.24f, 0.28f };
+			const float fOut = (fROuter + 0.065f) * kWheelWorldPerMetre;
+			VRPrims_SetDisc(vC, vAcross, vUp, fOut, kDisc, 0.55f);
+			if (m_nHighlight >= 0)
+			{
+				const LTVector vHi = g_pLayoutMgr->GetChooserHighlightColor();
+				const float rgb[3] = { vHi.x / 255.0f, vHi.y / 255.0f, vHi.z / 255.0f };
+				// The lit slice: its own ring's share, from the hub (or the gap between the
+				// rings) out to its ring's edge.
+				const int g = m_bTwoRings ? m_nRingOf[m_nHighlight] : 0;
+				const float n = (float)(m_bTwoRings ? m_nRingCount[g] : m_nSlots);
+				const int nIdx = m_bTwoRings ? m_nRingIdx[m_nHighlight] : m_nHighlight;
+				const float fSpan = 360.0f / n;
+				const float fMid = 90.0f - 360.0f * (float)nIdx / n;	// slot 0 at the top, clockwise
+				const float fSIn = (m_bTwoRings && g == 1) ? fRMid * kWheelWorldPerMetre : 0.045f * kWheelWorldPerMetre;
+				const float fSOut = (m_bTwoRings && g == 0) ? fRMid * kWheelWorldPerMetre : fOut;
+				for (int a = 0; a < 3; ++a) p[a] = m_fCentre[a] - m_fToward[a] * 0.025f;
+				LTVector vS;
+				if (VRPhysical::RoomToWorld(p, vS))
+					VRPrims_SetSector(vS, vAcross, vUp, fSIn,
+									  fSOut, fMid + fSpan * 0.5f, -fSpan, rgb, 0.55f);
+			}
+			for (int a = 0; a < 3; ++a) p[a] = m_fCentre[a] - m_fToward[a] * 0.02f;
+			LTVector vH;
+			if (VRPhysical::RoomToWorld(p, vH)) VRPrims_SetDisc(vH, vAcross, vUp, 0.022f * kWheelWorldPerMetre, kHub, 0.8f);
+		}
+	}
+
+	// EACH WEAPON, side on, barrel across the ring, upright; the lit one a third bigger.
+	for (int k = 0; k < m_nSlots; ++k)
+	{
+		if (!m_hModel[k]) continue;
+		const int g = m_bTwoRings ? m_nRingOf[k] : 0;
+		const float n = (float)(m_bTwoRings ? m_nRingCount[g] : m_nSlots);
+		const float fR = RingRadius(g);
+		const float fAng = 6.2831853f * (float)(m_bTwoRings ? m_nRingIdx[k] : k) / n;		// 0 = up, clockwise
+		float p[3];
+		for (int a = 0; a < 3; ++a)
+			p[a] = m_fCentre[a] + m_fAcross[a] * (float)sin(fAng) * fR + up[a] * (float)cos(fAng) * fR;
+		LTVector vW;
+		if (!VRPhysical::RoomToWorld(p, vW)) continue;
+		LTVector vF = vAcross, vU = vUp;
+		LTRotation rRot;
+		g_pLTClient->AlignRotation(&rRot, &vF, &vU);
+		LTVector mU, mR, mF;
+		g_pLTClient->GetRotationVectors(&rRot, &mU, &mR, &mF);
+		const float s = fModelLen / m_fBoxLen[k] * ((k == m_nHighlight) ? 1.35f : 1.0f);
+		// the box's centre on the slot
+		const LTVector vPos = vW - (mR * m_fBoxC[k][0] + mU * m_fBoxC[k][1] + mF * m_fBoxC[k][2]) * s;
+		g_pLTClient->SetObjectPos(m_hModel[k], (LTVector*)&vPos);
+		g_pLTClient->SetObjectRotation(m_hModel[k], &rRot);
+		LTVector vScale(s, s, s);
+		g_pLTClient->SetObjectScale(m_hModel[k], &vScale);
+		VRPrims_AddExtra(m_hModel[k]);
+	}
+
+	// THE NAME of the lit weapon, under the ring.
+	if (m_nHighlight >= 0 && m_hName)
+	{
+		if (m_nNameFor != m_nHighlight || !m_hNameSurf)
+		{
+			CLTGUIFont* pFont = g_pInterfaceResMgr->GetLargeFont();
+			if (pFont)
+			{
+				const LTIntPt sz = pFont->GetTextExtents(m_hName);
+				const int nW = sz.x + 16, nH = sz.y + 8;
+				if (m_hNameSurf && (m_nNameW != nW || m_nNameH != nH)) { g_pLTClient->DeleteSurface(m_hNameSurf); m_hNameSurf = LTNULL; }
+				if (!m_hNameSurf) m_hNameSurf = g_pLTClient->CreateSurface(nW, nH);
+				if (m_hNameSurf)
+				{
+					LTRect rc(0, 0, nW, nH);
+					g_pOptimizedRenderer->FillRect(m_hNameSurf, &rc, SETRGB(0, 0, 0));
+					pFont->Draw(m_hName, m_hNameSurf, nW / 2, 4, LTF_JUSTIFY_CENTER, kWhite);
+					m_nNameW = nW; m_nNameH = nH; m_nNameFor = m_nHighlight;
+				}
+			}
+		}
+		if (m_hNameSurf && m_nNameW > 0)
+		{
+			const float fH = 0.028f * kWheelWorldPerMetre;
+			const float fW = fH * (float)m_nNameW / (float)m_nNameH;
+			float p[3];
+			for (int a = 0; a < 3; ++a) p[a] = m_fCentre[a] - up[a] * (fROuter + 0.10f);
+			LTVector vC;
+			if (VRPhysical::RoomToWorld(p, vC))
+			{
+				const float sx[4] = { -0.5f, 0.5f, 0.5f, -0.5f }, sy[4] = { 0.5f, 0.5f, -0.5f, -0.5f };
+				LTVector vQ[4];
+				for (int i = 0; i < 4; ++i) vQ[i] = vC + vAcross * (sx[i] * fW) + vUp * (sy[i] * fH);
+				VRPrims_SetSurfaceQuad(m_hNameSurf, vQ, 1.0f);
+			}
+		}
+	}
+}
+
 void CVRWeaponWheel::Draw()
 {
-	if (!m_bIsOpen || m_nSlots < 1) return;
+	if (!m_bIsOpen || m_nSlots < 1 || m_b3D) return;		// in the headset the ring is in the room
 
 	HSURFACE hScreen = g_pLTClient->GetScreenSurface();
 	uint32 nScreenW = 0, nScreenH = 0;

@@ -23,6 +23,10 @@ class PickupItem : public GameBase
 		PickupItem();
 		~PickupItem();
 
+		// VR: the player's hand pulled this from a distance (CP_VRPULL, checked
+		// for reach and sight by the player): picked up as if touched.
+		void			VRPullTouch(HOBJECT hPlayer);
+
 	protected :
 
         uint32          EngineMessageFn (uint32 messageID, void *pData, LTFLOAT lData);

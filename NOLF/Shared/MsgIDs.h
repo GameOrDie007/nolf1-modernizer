@@ -197,6 +197,14 @@
 
 #define CP_VRPAINTBALL			9
 
+// VR physical play: the hand pulls a pickup it reached for from a distance
+// (object), catches a grenade (object), throws a held grenade back (object,
+// position, velocity). The server checks the reach and the line of sight.
+
+#define CP_VRPULL				10
+#define CP_VRCATCH				11
+#define CP_VRTHROWBACK			12
+
 // Client update flags
 
 #define	CLIENTUPDATE_PLAYERROT		(1<<0)

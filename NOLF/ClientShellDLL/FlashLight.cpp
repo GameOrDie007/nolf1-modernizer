@@ -48,6 +48,18 @@ VarTrack	g_cvarVRTorchOffF;
 VarTrack	g_cvarVRTorchOffR;
 VarTrack	g_cvarVRTorchOffU;
 VarTrack	g_cvarVRTorchDrop;
+VarTrack	g_cvarVRTorchAtPalm;
+// When the drawn torch was last placed in the off hand (engine time, -1 none): while it is
+// fresh her fingers close round it (VRHands.cpp, VRTorchHeld below).
+float		g_fVRTorchHeldAt = -1.0f;
+// The drawn torch's object while it is shown (VRHands.cpp's hold capture finds it in the publish).
+HOBJECT		g_hVRTorchModel = LTNULL;
+bool VRTorchHeld()
+{
+	if (g_fVRTorchHeldAt < 0.0f || !g_pLTClient) return false;
+	const float d = g_pLTClient->GetTime() - g_fVRTorchHeldAt;
+	return d >= 0.0f && d < 0.25f;
+}
 // The two scales the hand's offset goes through, owned by GameClientShell.
 extern VarTrack g_vtVRHandPosScale;
 extern VarTrack g_vtVRViewModelScale;
@@ -225,18 +237,20 @@ void CFlashLight::CreateLight()
 	// 0.80. Started at 1.0, went to 0.65 when the headset found it too big, and
 	// 0.65 then read as slightly too small - so the answer is between them and this
 	// is the midpoint. A taste number either way; it is a cvar so disagreeing
-	// with it costs him one console line, not a rebuild.
+	// with it costs the player one console line, not a rebuild.
 	//
 	// Why it was ever 1.0: the asset is
 	// authored for an AI's fist at world scale - 11.81 units long and 6.65
 	// across, which at this project's measured 16.92 mm per unit is a 200 mm
-	// torch 113 mm THICK. That is a lantern, and it is 40 cm from his eye.
-	// 0.65 makes it 130 mm by 73 mm, which is a torch. Still his call: this is
-	// a taste number, and it is a cvar so it costs him nothing to disagree.
+	// torch 113 mm THICK. That is a lantern, and it is 40 cm from the player's eye.
+	// 0.65 makes it 130 mm by 73 mm, which is a torch. Still the player's call: this is
+	// a taste number, and it is a cvar so it costs the player nothing to disagree.
     g_cvarVRTorchScale.Init(g_pLTClient, "VRTorchScale", LTNULL, 0.80f);
 	// Units to lower the drawn torch from the hand position this code computes,
 	// along the PLAYER's up. See the note where it is applied.
     g_cvarVRTorchDrop.Init(g_pLTClient, "VRTorchDrop", LTNULL, 4.5f);
+	// 1: the torch's grip in the palm (the grip pose), her fingers round it. 0: the old aim pose less VRTorchDrop.
+    g_cvarVRTorchAtPalm.Init(g_pLTClient, "VRTorchAtPalm", LTNULL, 1.0f);
     g_cvarVRTorchTrimPitch.Init(g_pLTClient, "VRTorchTrimPitch", LTNULL, 0.0f);
     g_cvarVRTorchTrimYaw.Init(g_pLTClient, "VRTorchTrimYaw", LTNULL, 0.0f);
     g_cvarVRTorchTrimRoll.Init(g_pLTClient, "VRTorchTrimRoll", LTNULL, 0.0f);
@@ -286,13 +300,13 @@ void CFlashLight::CreateModel()
 	//
 	// This model does not need any of it. GetLightPositions already produces a
 	// WORLD position for the hand, and headset testing has confirmed that
-	// the beam follows his left controller from it. So the torch is an
+	// the beam follows the player's left controller from it. So the torch is an
 	// ordinary world object placed at an already-verified world point, and
 	// there is no rebase, no fK, and nothing for the camera-space rules to get
 	// wrong. It also means the torch occludes against the world correctly,
 	// which a REALLYCLOSE object does not.
 	//
-	// The cost is that it can clip into a wall he pushes his hand through.
+	// The cost is that it can clip into a wall the player pushes a hand through.
 	// That is the right trade in VR, where a gun that passes through geometry
 	// reads as more wrong than one that does not.
 	createStruct.m_Flags = FLAG_VISIBLE | FLAG_SHADOW;
@@ -328,6 +342,8 @@ void CFlashLight::CreateModel()
 void CFlashLight::HideModel()
 {
 	if (!m_hModel) return;
+	g_fVRTorchHeldAt = -1.0f;
+	g_hVRTorchModel = LTNULL;
 	uint32 dwFlags = g_pLTClient->GetObjectFlags(m_hModel);
 	g_pLTClient->SetObjectFlags(m_hModel, dwFlags & ~FLAG_VISIBLE);
 }
@@ -365,9 +381,9 @@ void CFlashLight::UpdateModel()
 
 	// THE GRIP GOES IN THE HAND. The first version hung the model BACKWARDS by
 	// its own lamp offset, so the 'Flash' socket landed exactly on the beam's
-	// origin - which is tidy, and wrong, because the beam's origin IS his hand.
-	// It put the lamp in his palm and the whole 200 mm body out behind his
-	// wrist. Headset testing, 19 September: the torch was not connected 1:1
+	// origin - which is tidy, and wrong, because the beam's origin IS the player's hand.
+	// It put the lamp in the player's palm and the whole 200 mm body out behind the player's
+	// wrist. the torch was not connected 1:1
 	// with the hand. It was not being held at all; it was hanging off the back of it.
 	//
 	// The model's own origin sits in the grip (the mesh runs -3.14 to +8.67
@@ -395,6 +411,8 @@ void CFlashLight::UpdateModel()
 
 	uint32 dwFlags = g_pLTClient->GetObjectFlags(m_hModel);
 	g_pLTClient->SetObjectFlags(m_hModel, dwFlags | FLAG_VISIBLE);
+	g_fVRTorchHeldAt = g_pLTClient->GetTime();
+	g_hVRTorchModel = m_hModel;
 
 	static int s_nSaidModel = 0;
 	if (s_nSaidModel < 4)
@@ -687,11 +705,11 @@ void CFlashLightPlayer::GetLightPositions(LTVector& vStartPos, LTVector& vEndPos
 
 	// ---- THE TORCH GOES ON THE LEFT HAND ----------------------------------
 	//
-	// Headset testing, 19 September: the flashlight was a beam from the chest
+	// the flashlight was a beam from the chest
 	// of the character, not following the left controller. It never did: above, the
 	// first-person branch takes the beam's position AND rotation straight off
 	// the camera, then FLBeamUOffset (-10) drops it ten units below the eye.
-	// That is the beam from below his face. There is no hand anywhere in this
+	// That is the beam from below the player's face. There is no hand anywhere in this
 	// file and there never was, so this is new work rather than a repair -
 	// which is worth saying, because it was reported as a regression.
 	//
@@ -736,10 +754,26 @@ void CFlashLightPlayer::GetLightPositions(LTVector& vStartPos, LTVector& vEndPos
 				? g_vtVRHandPosScale.GetFloat() : 3.0f;
 			const float K = (g_vtVRViewModelScale.GetFloat() > 0.1f)
 				? g_vtVRViewModelScale.GetFloat() : 17.0f;
-			const float hx =  (h.fPosX - s.fHeadPosX) * U * K;
-			const float hy =  (h.fPosY - s.fHeadPosY) * U * K;
-			const float hz = -(h.fPosZ - s.fHeadPosZ) * U * K;	// Z flip
+			float hx =  (h.fPosX - s.fHeadPosX) * U * K;
+			float hy =  (h.fPosY - s.fHeadPosY) * U * K;
+			float hz = -(h.fPosZ - s.fHeadPosZ) * U * K;	// Z flip
+			// IN THE PALM, where her hand is drawn and closes round it (VRTorchAtPalm,
+			// default 1): the grip pose is the middle of a closed fist. The aim pose
+			// this used to start from sits about 9.5 cm ahead of the palm and 3 cm
+			// above it on a Quest, which is what VRTorchDrop's 4.5 units were
+			// hiding: the torch hung ahead of an open hand.
+			const bool bPalm = g_cvarVRTorchAtPalm.GetFloat() > 0.0f && s.nGripValid[0];
+			if (bPalm)
+			{
+				float d[3];
+				VRShared::PalmShift(0, d);
+				hx += d[0] * U * K; hy += d[1] * U * K; hz -= d[2] * U * K;
+			}
 			vStartPos += vCR * hx + vCU * hy + vCF * hz;
+			// From the real eye, as the hands and the gun are drawn: room-scale
+			// walks the body after the head, and a torch placed from the camera
+			// alone stepped away from the hand holding it.
+			vStartPos += g_pGameClientShell->VRHeadOffsetNow();
 
 			static int s_nSaidFL = 0;
 			if (s_nSaidFL < 6)
@@ -783,11 +817,11 @@ void CFlashLightPlayer::GetLightPositions(LTVector& vStartPos, LTVector& vEndPos
 
 				// LOWERED IN THE PLAYER'S OWN UP, NOT THE TORCH'S.
 				//
-				// Headset testing, 19 September: the torch sat about 3 inches
+				// the torch sat about 3 inches
 				// above where the real hand was - while the log said the
 				// grip was 0.0 units off the hand. Both are true: it is exactly
 				// on the hand this code COMPUTES, and that is about 3 inches
-				// above his real one. The drawn torch is the first thing this
+				// above the player's real one. The drawn torch is the first thing this
 				// project has had that makes the hand position visible, so it
 				// is the first time the gap could be seen at all.
 				//
@@ -797,10 +831,11 @@ void CFlashLightPlayer::GetLightPositions(LTVector& vStartPos, LTVector& vEndPos
 				//
 				// Applied along the CAMERA's up rather than the torch's,
 				// deliberately. This corrects an error in a world position, so
-				// it must not turn with his wrist - VRTorchOffU does turn with
+				// it must not turn with the player's wrist - VRTorchOffU does turn with
 				// it, because that one is for seating the model in the grip.
-				// 4.5 units is his three inches at 16.92 mm per unit.
-				m_vVRTorchPos = vStartPos - vCU * g_cvarVRTorchDrop.GetFloat();
+				// 4.5 units is the requested three inches at 16.92 mm per unit.
+				// (In the palm the drop is not wanted: the palm is the real hand.)
+				m_vVRTorchPos = bPalm ? vStartPos : vStartPos - vCU * g_cvarVRTorchDrop.GetFloat();
 				m_bVRTorch = LTTRUE;
 			}
 

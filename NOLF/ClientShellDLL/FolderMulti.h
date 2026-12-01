@@ -11,6 +11,10 @@
 
 #include "BaseFolder.h"
 
+// The Game Or Die server (FolderMulti.cpp): its address as "a.b.c.d:port", and a join.
+bool VRGameOrDieServerAddress(char* szOut, int nOut);
+void VRJoinGameOrDieServer();
+
 class CFolderMulti : public CBaseFolder
 {
 public:

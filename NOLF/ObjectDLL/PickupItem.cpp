@@ -106,6 +106,13 @@ PickupItem::~PickupItem()
 	FREE_HSTRING(m_hstrRespawnSoundFile);
 }
 
+// VR: pulled into the player's hand. Every rule of a touch applies (dead
+// players, team filters, a full inventory leaves it lying there).
+void PickupItem::VRPullTouch(HOBJECT hPlayer)
+{
+	if (hPlayer) EngineMessageFn(MID_TOUCHNOTIFY, (void*)hPlayer, 0.0f);
+}
+
 // ----------------------------------------------------------------------- //
 //
 //	ROUTINE:	PickupItem::EngineMessageFn

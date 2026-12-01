@@ -4,6 +4,9 @@
 #include "VRBook.h"
 #include "VRShared.h"
 #include "VRLog.h"
+#include "GameClientShell.h"
+
+extern CGameClientShell* g_pGameClientShell;
 
 #include <windows.h>
 #include <stdio.h>
@@ -98,7 +101,7 @@ bool VRBook::Installed()
 		_snprintf(szTxt, sizeof(szTxt), "%s\\tome.txt", TomeDir());
 		szTxt[sizeof(szTxt) - 1] = 0;
 		g_nInstalled = GetFileAttributesA(szTxt) != INVALID_FILE_ATTRIBUTES ? 1 : 0;
-		VRLog::Msg("VRBook: %s %s", szTxt, g_nInstalled ? "is here" : "is not here - no Game Manual row");
+		VRLog::Msg("VRBook: %s %s", szTxt, g_nInstalled ? "is here" : "is not here - no Game Tome row");
 	}
 	return g_nInstalled == 1;
 }
@@ -125,4 +128,38 @@ bool VRBook::Open()
 	InterlockedExchange(&p->open, 1);
 	VRLog::Msg("VRBook: opened %s (pages in the %s hand)", p->tome_dir, p->main_hand ? "right" : "left");
 	return true;
+}
+
+void VRBook::Tick()
+{
+	static int s_nHand = -1;
+	static bool s_bWePaused = false;
+	BookSignal* p = Installed() ? Signal() : NULL;
+	if (!p) return;
+	const int nHand = VRShared::SwapHands() ? 0 : 1;
+	static BookSignal* s_pNamed = NULL;
+	if (nHand != s_nHand || p != s_pNamed)
+	{
+		s_nHand = nHand;
+		s_pNamed = p;
+		_snprintf(p->tome_dir, sizeof(p->tome_dir), "%s", TomeDir());
+		p->tome_dir[sizeof(p->tome_dir) - 1] = 0;
+		p->main_hand = nHand;
+		p->floating = 0;
+		VRLog::Msg("VRBook: the book named for the gesture: %s (pages in the %s hand)", p->tome_dir, nHand ? "right" : "left");
+	}
+	CGameClientShell* pShell = g_pGameClientShell;
+	if (!pShell) return;
+	if (p->showing && !s_bWePaused && pShell->IsInWorld() && !pShell->IsGamePaused())
+	{
+		pShell->PauseGame(LTTRUE, LTTRUE);
+		s_bWePaused = true;
+		VRLog::Msg("VRBook: the book opened in play - the game is paused");
+	}
+	else if (!p->showing && s_bWePaused)
+	{
+		s_bWePaused = false;
+		if (pShell->IsGamePaused()) pShell->PauseGame(LTFALSE, LTTRUE);
+		VRLog::Msg("VRBook: the book closed - the game goes on");
+	}
 }

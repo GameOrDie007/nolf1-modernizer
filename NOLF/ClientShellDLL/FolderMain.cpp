@@ -75,7 +75,7 @@ LTBOOL CFolderMain::Build()
 	if (VRBook::Installed())
 	{
 		const LTIntPt opt = g_pLayoutMgr->GetFolderCustomPoint((eFolderID)m_nFolderID,"OptionsPos");
-		m_pBook = CreateTextItem((char*)"Game Manual", CMD_BOOK, 0);
+		m_pBook = CreateTextItem((char*)"Game Tome", CMD_BOOK, 0);
 		if (m_pBook) AddFixedControl(m_pBook, pos);
 		pos.y += pos.y - opt.y;
 	}

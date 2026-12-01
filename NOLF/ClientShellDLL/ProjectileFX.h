@@ -76,6 +76,9 @@ class CProjectileFX : public CSpecialFX
 
 		virtual uint32 GetSFXID() { return SFX_PROJECTILE_ID; }
 
+		// VR: what it is (the hand catches grenades only).
+		uint8	VRAmmoId() const { return m_nAmmoId; }
+
 	protected :
 
         void CreateFlare(LTVector & vPos, LTRotation & rRot);

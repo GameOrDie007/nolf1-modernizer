@@ -39,7 +39,7 @@ static int VRPageStep(int nHeight)
 	// layout-space charge is the pixel height over N - the height the
 	// original sheet would have cost. Charging the raw pixels made every
 	// folder paginate at 4x: the briefing card drew 3 of its 4 items and the
-	// paragraph was the one dropped (headset testing, 13 September: the mission
+	// paragraph was the one dropped (the mission
 	// briefing was broken; the log said "drew 3 of 4 <- DROPPED" on
 	// 54 folders in one run). The HD-large rule below is for the sheet the
 	// scaled sheets replaced, and must not stack on top of this.
@@ -2521,6 +2521,35 @@ void CBaseFolder::CreateScaleFX(char *szFXName)
 				char		szFile[FXBMGR_MAX_FILE_PATH] = "menu\\Spr\\nolf.spr";
 				strncpy(pScaleFX->szFile, szFile, sizeof(szFile));
 			}
+		}
+
+		// THE HELP BOX GOES ON THE CARD. FX.txt puts the blue help-text box
+		// (HelpTextBoxSpr1/2) 28.75 units from the eye as a really-close sprite,
+		// while the help text printed on it is 2D and takes the card's depth
+		// (the backdrop sprites at DirOffset 150; InterfaceMgr's VRMenuEyeUnits
+		// parallax). In the headset the box and its own words sat at two
+		// distances, which is hard to read. On the front-end menus in VR the box
+		// is pushed back along its own line of sight to just in front of the
+		// card, every offset and scale times the same factor, so it covers the
+		// same part of the screen and sits flat with its text. Over a level the
+		// halves are identical and the box keeps its authored place.
+		CScaleFX vrHelp;
+		if (strnicmp(szFXName, "HelpTextBoxSpr", 14) == 0
+			&& (VRShared::IsLive() || GetConsoleInt("VRStereo", 0) > 0)
+			&& GetConsoleInt("VRMenuHelpOnCard", 1) != 0
+			&& g_pGameClientShell && !g_pGameClientShell->IsInWorld()
+			&& pScaleFX->fDirOffset > 1.0f && pScaleFX->fDirOffset < 140.0f)
+		{
+			vrHelp = *pScaleFX;
+			const float k = GetConsoleFloat("VRMenuHelpDepth", 149.0f) / 28.75f;
+			vrHelp.fDirOffset *= k; vrHelp.fDirROffset *= k; vrHelp.fDirUOffset *= k;
+			vrHelp.vInitialScale *= k; vrHelp.vFinalScale *= k;
+			vrHelp.bReallyClose = LTFALSE;
+			static int s_nSaidHelp = 0;
+			if (s_nSaidHelp++ < 4)
+				VRLog::Msg("VRMenuHelp: %s moved from %.2f to %.2f units (x%.3f), onto the card",
+						   szFXName, pScaleFX->fDirOffset, vrHelp.fDirOffset, k);
+			pScaleFX = &vrHelp;
 		}
 
 		CBaseScaleFX *pSFX = debug_new(CBaseScaleFX);

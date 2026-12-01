@@ -357,6 +357,7 @@ CAI::CAI() : CCharacter()
 
     m_bActivated = LTFALSE;
 	m_bAlwaysActivate = LTFALSE;
+	m_nVRUpdates = 0;
 
 	m_pGroup = LTNULL;
 
@@ -446,6 +447,7 @@ uint32 CAI::EngineMessageFn(uint32 messageID, void *pData, LTFLOAT fData)
 	{
 		case MID_UPDATE:
 		{
+			m_nVRUpdates++;
 			g_pLTServer->SetNextUpdate(m_hObject, c_fUpdateDelta);
 
 			if ( m_bReactivate )
@@ -734,6 +736,25 @@ LTBOOL CAI::ReadProp(ObjectCreateStruct *pData)
     if ( g_pLTServer->GetPropGeneric("ModelStyle", &genProp ) == LT_OK )
 		if ( genProp.m_String[0] )
 			m_eModelStyle = g_pModelButeMgr->GetModelStyleFromProperty(genProp.m_String);
+
+	// VR: A MULTIPLAYER BOT'S LOOK (VRBots.cpp). The bot code names the
+	// character to wear just before it spawns one, and this AI takes that
+	// character's model on its own template, so the stats stay the template's
+	// and only the body changes. Only a human with the same skeleton.
+	{
+		extern int g_nVRBotModel;
+		if (g_nVRBotModel >= 0)
+		{
+			const ModelId eId = (ModelId)g_nVRBotModel;
+			g_nVRBotModel = -1;
+			if (eId < (ModelId)g_pModelButeMgr->GetNumModels()
+				&& g_pModelButeMgr->GetModelSkeleton(eId) == g_pModelButeMgr->GetModelSkeleton(m_eModelId))
+			{
+				m_eModelId = eId;
+				m_eModelSkeleton = g_pModelButeMgr->GetModelSkeleton(eId);
+			}
+		}
+	}
 
 	// Compute our squares
 

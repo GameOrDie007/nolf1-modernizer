@@ -14,6 +14,8 @@
 #include "InterfaceMgr.h"
 #include "GameClientShell.h"
 #include "VRLog.h"
+#include "VRMatch.h"
+#include "VRTable.h"
 #include "VRPrims.h"
 #include "MsgIDs.h"
 #include "ClientRes.h"
@@ -34,6 +36,7 @@
 extern ConsoleMgr* g_pConsoleMgr;
 
 #include "VRShared.h"
+#include "VRKeyboard.h"
 extern VarTrack g_vtVRFrameMarker;
 extern VarTrack g_vtOldMouseLook;
 extern VarTrack g_vtUseGOTYMenu;
@@ -1789,6 +1792,10 @@ LTBOOL CInterfaceMgr::OnMessage(uint8 messageID, HMESSAGEREAD hMessage)
 				return LTTRUE;
 			}
 
+			// Callouts and the online record (VRMatch.h).
+			VRMatch::OnFrag(nVictim, nKiller, nLocalID);
+			VRTable::OnKill(nVictim, nKiller);	// the line and the cross on the table
+
 			if (nVictim == nKiller)
 			{
 				m_ClientInfo.RemoveFrag(nKiller);
@@ -1953,6 +1960,8 @@ LTBOOL CInterfaceMgr::OnMessage(uint8 messageID, HMESSAGEREAD hMessage)
 		{
 			if (g_pGameClientShell->GetGameType() != SINGLE)
 			{
+				// The match is over: its line and the record (VRMatch.h).
+				VRMatch::OnMatchEnd();
 				HSTRING hWorldPath = g_pLTClient->ReadFromMessageHString(hMessage);
 				char szWorldPath[256];
 				strcpy(szWorldPath,g_pLTClient->GetStringData(hWorldPath));
@@ -3015,10 +3024,14 @@ LTBOOL CInterfaceMgr::Draw()
 		}
 
 		// Draw any frag counts (ours only and maybe all) if appropriate
-		m_ClientInfo.Draw(m_bDrawInterface, m_bDrawFragCount || (ePlayerState == PS_DEAD && bMultiplayer ));
+		// VR: the scoreboard that comes up by itself on death stays down while the
+		// match is on the table: it sat across the table. The scoreboard key still shows it.
+		m_ClientInfo.Draw(m_bDrawInterface, m_bDrawFragCount || (ePlayerState == PS_DEAD && bMultiplayer && !VRTable::Showing()));
 		// Handle message editing...
 
 		m_messageMgr.Draw();
+		VRMatch::Draw();
+		VRTable::Draw();
 
 		// Handle drawing the main window...
 
@@ -5543,10 +5556,57 @@ void CInterfaceMgr::UpdateInterfaceSFX()
 			}
 			g_pLTClient->SetCameraFOV(hCamera, fEyeFovX, fEyeFovY);
 
+			// THE MENUS IN REAL DEPTH. The panel takes a true eye pair (the host reads
+			// one half per eye), so moving the two cameras apart is all it needs: Cate,
+			// the pinwheel, the flower, the green boxes and the bars stand at their own
+			// depths in front of the backdrop. VRMenuEyeUnits is half the separation; 0
+			// gives the old identical halves. Every front-end folder, not only the main
+			// menu: they all put their backdrop sprite at the same depth (FX.txt Offset
+			// 150 for InterfaceSpr1 and WeaponBackgroundSpr1), so the 2D text offset
+			// below, measured on the main menu's card, sits on theirs too. Menus over a
+			// level in progress keep identical halves (the live game is behind them).
+			const LTFLOAT fMenuEye = (g_pGameClientShell && !g_pGameClientShell->IsInWorld())
+				? GetConsoleFloat("VRMenuEyeUnits", 1.0f) : 0.0f;
+			// The menu text is 2D and would stay on the panel, behind its own card.
+			// The card measures 15 px apart in a 1280 eye at one unit, 0.0117 NDC
+			// each way; the text goes with it. Looked up every frame: the renderer
+			// can be unloaded and reloaded.
+			{
+				typedef void (__cdecl *VRMenuEyeFn)(float);
+				HMODULE hRen = GetModuleHandleA("d3dstub.ren");
+				VRMenuEyeFn pfnEye = hRen ? (VRMenuEyeFn)GetProcAddress(hRen, "R3D_PublishMenuEye") : NULL;
+				if (pfnEye) pfnEye(fMenuEye * 0.0117f);
+			}
+			LTVector vCamAt(0.0f, 0.0f, 0.0f), vCamSide(1.0f, 0.0f, 0.0f);
+			{
+				static int s_nSaidEye = 0, s_nLastF = -2;
+				const int nF = (int)GetCurrentFolder();
+				if (nF != s_nLastF && s_nSaidEye < 12)
+				{
+					s_nLastF = nF; ++s_nSaidEye;
+					VRLog::Msg("VRMenuEye: folder %d (main is %d), in world %d, half separation %.2f units",
+						nF, (int)FOLDER_ID_MAIN, (g_pGameClientShell && g_pGameClientShell->IsInWorld()) ? 1 : 0, fMenuEye);
+				}
+			}
+			if (fMenuEye != 0.0f)
+			{
+				LTRotation rCam; LTVector vCU, vCF;
+				g_pLTClient->GetObjectPos(hCamera, &vCamAt);
+				g_pLTClient->GetObjectRotation(hCamera, &rCam);
+				g_pLTClient->GetRotationVectors(&rCam, &vCU, &vCamSide, &vCF);
+				LTVector vL = vCamAt - vCamSide * fMenuEye;
+				g_pLTClient->SetObjectPos(hCamera, &vL);
+			}
 			g_pLTClient->SetCameraRect(hCamera, LTFALSE, 0, 0, nHalf, (int)dwH);
 			g_pLTClient->RenderObjects(hCamera, objs, next);
+			if (fMenuEye != 0.0f)
+			{
+				LTVector vRt = vCamAt + vCamSide * fMenuEye;
+				g_pLTClient->SetObjectPos(hCamera, &vRt);
+			}
 			g_pLTClient->SetCameraRect(hCamera, LTFALSE, nHalf, 0, (int)dwW, (int)dwH);
 			g_pLTClient->RenderObjects(hCamera, objs, next);
+			if (fMenuEye != 0.0f) g_pLTClient->SetObjectPos(hCamera, &vCamAt);
 
 			// PUT IT ALL BACK - the FOV as well as the rect. Everything else
 			// that uses this camera (the menu's own 2D, the loading screen)
@@ -5816,6 +5876,7 @@ void CInterfaceMgr::UpdateCursor()
 	// the pause panel up with an arrow floating in the air.
 	// Nor in the headset at all: nothing there moves it (there is no menu
 	// pointer), so it was an arrow parked on every menu and dialogue window.
+	VRKeyboard::Draw();		// the keyboard in the headset, under the pointer's dot
 	if (VRShared::IsLive() && g_bVRPointerShow && !g_bVRPhotoMode)
 	{
 		HSURFACE hDot = VRPointerDot(g_bVRPointerDown);

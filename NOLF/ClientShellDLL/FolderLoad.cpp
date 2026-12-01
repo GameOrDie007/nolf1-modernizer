@@ -21,7 +21,10 @@ extern VarTrack g_vtVRMenuBigSubs;
 
 namespace
 {
-	const int kMaxSave = 10;
+	// 30 slots, up from the game's 10 (house standard 33); the page scrolls.
+	const int kMaxSave = 30;
+	// The three autosaves (VRServices.h) answer to FOLDER_CMD_CUSTOM + 101..103.
+	const int kAutoCmd = 100;
 	int kColumnWidth = 350;
 	// Under VRMenuBigSubs the list is set in the large HD font, which is
 	// about four times the small sheet, so the layout-unit columns are widened
@@ -93,7 +96,8 @@ void CFolderLoad::OnFocus(LTBOOL bFocus)
 
 uint32 CFolderLoad::OnCommand(uint32 dwCommand, uint32 dwParam1, uint32 dwParam2)
 {
-	if (dwCommand >= FOLDER_CMD_CUSTOM && dwCommand <= FOLDER_CMD_CUSTOM+1+kMaxSave)
+	if ((dwCommand >= FOLDER_CMD_CUSTOM && dwCommand <= FOLDER_CMD_CUSTOM+1+kMaxSave)
+		|| (dwCommand >= FOLDER_CMD_CUSTOM + kAutoCmd + 1 && dwCommand <= FOLDER_CMD_CUSTOM + kAutoCmd + 3))
 	{
 		char strSaveGameSetting[256];
 		memset (strSaveGameSetting, 0, 256);
@@ -115,6 +119,12 @@ uint32 CFolderLoad::OnCommand(uint32 dwCommand, uint32 dwParam1, uint32 dwParam2
             uint32 slot = (dwCommand - FOLDER_CMD_CUSTOM) - 1;
 			sprintf (strKey, "SaveGame%02d", slot);
 			sprintf (strFilename, "Save\\Slot%02d.sav", slot);
+		}
+		if (dwCommand >= FOLDER_CMD_CUSTOM + kAutoCmd + 1 && dwCommand <= FOLDER_CMD_CUSTOM + kAutoCmd + 3)
+		{
+			const int k = (int)(dwCommand - FOLDER_CMD_CUSTOM - kAutoCmd);
+			sprintf (strKey, "Auto%d", k);
+			sprintf (strFilename, "Save\\Auto%d.sav", k);
 		}
 
 		CWinUtil::WinGetPrivateProfileString (GAME_NAME, strKey, "", strSaveGameSetting, 256, SAVEGAMEINI_FILENAME);
@@ -238,6 +248,51 @@ void CFolderLoad::BuildSavedLevelList()
 		}
 	}
 	
+	// AUTOSAVES (house standard 33), newest first.
+	{
+		struct AutoRow { int k; long t; SaveGameData d; };
+		AutoRow rows[3];
+		int nRows = 0;
+		for (int k = 1; k <= 3; ++k)
+		{
+			char szKey[16], szFile[64];
+			sprintf(szKey, "Auto%d", k);
+			sprintf(szFile, "Save\\Auto%d.sav", k);
+			if (!CWinUtil::FileExist(szFile)) continue;
+			CWinUtil::WinGetPrivateProfileString (GAME_NAME, szKey, "", strSaveGameSetting, 256, SAVEGAMEINI_FILENAME);
+			if (!*strSaveGameSetting) continue;
+			const char* pT = strrchr(strSaveGameSetting, '|');
+			rows[nRows].k = k;
+			rows[nRows].t = pT ? atol(pT + 1) : 0;
+			ParseSaveString(strSaveGameSetting, &rows[nRows].d, LTFALSE);
+			if (strlen(rows[nRows].d.szUserName) > 0) ++nRows;
+		}
+		for (int a = 0; a < nRows; ++a)
+			for (int b = a + 1; b < nRows; ++b)
+				if (rows[b].t > rows[a].t) { AutoRow r = rows[a]; rows[a] = rows[b]; rows[b] = r; }
+		if (nRows > 0)
+		{
+			CLTGUITextItemCtrl *pHead = AddTextItem("Autosaves",LTNULL,LTNULL,LTTRUE,GetMediumFont());
+			if (pHead) pHead->Enable(LTFALSE);
+		}
+		for (int a = 0; a < nRows; ++a)
+		{
+			char szStr[256];
+			sprintf(szStr,"    %s",rows[a].d.szUserName);
+			HSTRING hLoad=g_pLTClient->CreateString(szStr);
+			CLTGUIColumnTextCtrl* pColCtrl = AddColumnText(FOLDER_CMD_CUSTOM + kAutoCmd + rows[a].k, IDS_HELP_RELOAD, LTFALSE, GetSmallFont());
+			pColCtrl->AddColumn(hLoad, VRNameColumn(kColumnWidth), LTF_JUSTIFY_LEFT);
+			if (strlen(rows[a].d.szTime) > 0)
+			{
+				HSTRING hTime=g_pLTClient->CreateString(rows[a].d.szTime);
+				pColCtrl->AddColumn(hTime, VRColumn(230), LTF_JUSTIFY_LEFT);
+				g_pLTClient->FreeString(hTime);
+			}
+			g_pLTClient->FreeString(hLoad);
+		}
+		memset (strSaveGameSetting, 0, 256);
+	}
+
 	CLTGUITextItemCtrl *pCtrl = AddTextItem(IDS_LOAD_USERGAME,LTNULL,LTNULL,LTTRUE,GetMediumFont());
 	pCtrl->Enable(LTFALSE);
 	for (int i = 0; i < kMaxSave; i++)

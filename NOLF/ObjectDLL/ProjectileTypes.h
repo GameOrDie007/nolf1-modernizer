@@ -25,6 +25,14 @@ class CGrenade : public CProjectile
 		CGrenade();
 		~CGrenade();
 
+		// VR: caught in the player's hand (CP_VRCATCH). It stops where it is,
+		// out of the way of everything, its fuse still running; the client
+		// draws it in the hand. Thrown (CP_VRTHROWBACK), it flies again from
+		// the hand, and it is the player's grenade now.
+		void	VRHold(HOBJECT hPlayer);
+		void	VRThrow(HOBJECT hPlayer, const LTVector& vPos, const LTVector& vVel);
+		LTBOOL	VRHeld() const { return m_bVRHeld; }
+
 	protected :
 
         uint32 EngineMessageFn(uint32 messageID, void *pData, LTFLOAT fData);
@@ -54,6 +62,8 @@ class CGrenade : public CProjectile
         LTFLOAT  m_fRollVel;
 		LTBOOL	 m_bRotatedToRest;
 		uint32	 m_cBounces;
+		LTBOOL	 m_bVRHeld;			// in a VR player's hand (not saved: a load drops it)
+		uint32	 m_dwVRFlags;		// its flags from before
 
 		// Don't need to save this...
 

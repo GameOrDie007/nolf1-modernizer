@@ -95,7 +95,7 @@ static VRWeaponVar s_vrAngleRoll;
 // places the gun in the hand and the shot follows it; AIM is the residual,
 // because a model's +z is not always its barrel. The P38 sat right in the
 // hand at ANGLE pitch 4 while its reticle, flash and burst ran 4 degrees
-// above the barrel (headset, 21 September). Positive pitch = up, as ANGLE.
+// above the barrel. Positive pitch = up, as ANGLE.
 static VRWeaponVar s_vrAimYaw;
 static VRWeaponVar s_vrAimPitch;
 // ...plus the automatic barrel alignment's own contribution, see the table in
@@ -1086,7 +1086,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 				// pose - the fire-direction code says so in as many words and
 				// uses absolute angles for exactly that reason. So the drawn
 				// gun was hand MINUS head: correct with the head level, and
-				// short by the head's pitch whenever he looked where he
+				// short by the head's pitch whenever the player looked where they
 				// pointed, which is always. The dot was right; the gun lagged.
 				//
 				// Same Z-flip sign as the fire path. rHand above keeps the
@@ -1138,7 +1138,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 				LTVector vHU, vHR, vHF;
 				g_pLTClient->GetRotationVectors(&rHand, &vHU, &vHR, &vHF);
 
-				// Push the weapon further from the eye. The owner reports the
+				// Push the weapon further from the eye. The player reports the
 				// silencer alone filling the screen top to bottom, which is
 				// backwards from what the field of view predicts: the world is
 				// drawn at 120 degrees vertical where the flat game uses 78, so
@@ -1236,7 +1236,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 				// The attachments are SEPARATE objects, not part of the weapon
 				// mesh. Scaling only m_hObject shrank the arms and left the
 				// silencer at full size, filling the screen on its own - which
-				// is what the owner saw and what finally identified this.
+				// is what the player saw and what finally identified this.
 				if (m_hSilencerModel) g_pLTClient->SetObjectScale(m_hSilencerModel, &vScale);
 				if (m_hLaserModel)    g_pLTClient->SetObjectScale(m_hLaserModel,    &vScale);
 				if (m_hScopeModel)    g_pLTClient->SetObjectScale(m_hScopeModel,    &vScale);
@@ -1402,7 +1402,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 	// that starts at the muzzle takes it: the flash, the shell casings, and
 	// the tracer and impact FX, because it is written into the fire message
 	// for the server. With the gun placed at the hand they all came from the
-	// face (headset testing, 14 September: the bullet trail, shell casing and
+	// face (the bullet trail, shell casing and
 	// muzzle flash all came from roughly the middle of the face).
 	// The same re-basing the camera-relative effects use, on the same
 	// camera-relative point, against the last published gun pose.
@@ -1428,7 +1428,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 		// origin AND the K*S its nodes are scaled by, all at once. Getting the
 		// scale wrong put this thirteen feet out; getting the origin wrong left
 		// it a few inches low with the trail starting at the gun's body instead
-		// of its barrel (headset testing, 19 September, with pictures). The drawn node has
+		// of its barrel. The drawn node has
 		// already been through all three.
 		// THE AUTHORED OFFSET, NOT THE DRAWN NODES. Reverted 19 September.
 		//
@@ -1438,7 +1438,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 		// excluded - every one of the ak47's gun nodes sits at the SAME point,
 		// 0.0 units of spread, so the "barrel end" came back as the gun's own
 		// origin. The Sterling has 18.9 units of spread and worked, which is
-		// exactly why it passed here and failed on his weapons.
+		// exactly why it passed here and failed on the tester's weapons.
 		//
 		// The tester judged the two builds: the authored offset sat a little lower
 		// than the gun; the drawn node sat below and behind the gun. The
@@ -1480,7 +1480,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 		// three or four copies looks like. The tracer had the identical fault
 		// and was fixed by leaving that space entirely.
 		//
-		// GetFireInfo's vFirePos is TRUE world - the bullets land where he aims,
+		// GetFireInfo's vFirePos is TRUE world - the bullets land where the player aims,
 		// so it has to be - and the authored per-weapon MuzzlePos goes in the
 		// basis it hands back. That is the same construction the tracer uses, so
 		// the flash and the trail now come out of one point by construction,
@@ -1490,7 +1490,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 			//
 			// The first version of this used GetFireInfo's basis for both, and
 			// The tester caught it at once: moving the gun at all left the flash
-			// wandering instead of travelling with it. His clip shows the
+			// wandering instead of travelling with it. The tester's clip shows the
 			// flash on the muzzle while the gun is level and off to one side as
 			// soon as it turns.
 			//
@@ -1499,7 +1499,7 @@ WeaponState CWeaponModel::UpdateWeaponModel(LTRotation rCamRot, LTVector vCamPos
 			// per-weapon yaw/pitch/roll trims - autoexec.cfg carries
 			// VRWeaponPitch@ak47 -16.57 and VRWeaponRoll@ak47 among others. The
 			// two agree at one angle and separate at every other, so the flash
-			// swung away from the barrel exactly when he moved.
+			// swung away from the barrel exactly when the player moved.
 			//
 			// The flash has to sit on the gun you can SEE, so it takes the gun's
 			// own rotation. The position still comes from vFirePos, which is
@@ -2419,7 +2419,7 @@ void CWeaponModel::UpdateFlash(WeaponState eState)
 	// (PV_AK47MuzzFX 0.005 in ATTRIBUTES/FX.TXT) - VRFlashMinSec already
 	// stretches it to 33 ms just so the publish pass can see it at all. You
 	// cannot aim at something that brief, and tuning a thing you only glimpse
-	// is how this effect has eaten an evening. With VRFlashHold it stays lit
+	// is why this effect has been slow to tune. With VRFlashHold it stays lit
 	// continuously so the numpad can be watched against it.
 	// ONE SWITCH, NOT TWO. VRFlashTune 1 means the flash stays lit, full stop.
 	//
@@ -2453,7 +2453,7 @@ void CWeaponModel::UpdateFlash(WeaponState eState)
 
   		m_MuzzleFlash.Show();
 
-		// THE TUNER'S OFFSET, in the gun's own frame. Zero unless he is tuning,
+		// THE TUNER'S OFFSET, in the gun's own frame. Zero unless the player is tuning,
 		// so this is inert in a normal run. See CGameClientShell::VRFlashTuneUpdate.
 		// THE PER-WEAPON OFFSET, ALWAYS - not only while tuning. This is the
 		// residual after the coordinate-space fix, it differs per gun, and a
@@ -2491,7 +2491,7 @@ void CWeaponModel::UpdateFlash(WeaponState eState)
 		// hand's yaw, once per frame. If the separation is constant while the
 		// yaw changes, the flash is welded to the gun and the fault is
 		// elsewhere; if it grows with the yaw RATE it is a lag; if it grows
-		// with the yaw ANGLE it is a pivot. Five seconds of him swinging is
+		// with the yaw ANGLE it is a pivot. Five seconds of the player swinging is
 		// four hundred samples and answers which.
 		if (g_vtVRFlashTrace.GetFloat() > 0.0f)
 		{
@@ -2610,10 +2610,10 @@ LTVector CWeaponModel::GetModelPos() const
 // +14.31) at yaw +39. A constant length with a rotating direction is an offset
 // expressed in the wrong frame.
 //
-// That is the tester's report that the flash does not travel with the gun,
+// That is a report that the flash does not travel with the gun,
 // and that the further out it is pushed the more it gets away in a swing:
-// his tuned VRFlashOffF is applied along the CAMERA's forward, so it points
-// where his head looks rather than down the barrel, and the further out he
+// the player's tuned VRFlashOffF is applied along the CAMERA's forward, so it points
+// where the player's head looks rather than down the barrel, and the further out the player
 // pushes it the further it slides. An angular error at radius r displaces by
 // r * theta, which is exactly the further-out-is-worse behaviour.
 LTVector CWeaponModel::VRFlashOffset() const
@@ -2624,7 +2624,7 @@ LTVector CWeaponModel::VRFlashOffset() const
 }
 
 // ON TOP OF the flash's offset, never instead of it - see the note by the
-// declarations. Zero until he tunes one, so nothing changes until he asks.
+// declarations. Zero until one is tuned, so nothing changes until asked.
 LTVector CWeaponModel::VRGripOffset() const
 {
 	VRWeaponVarsInit();
@@ -4104,6 +4104,21 @@ LTBOOL CWeaponModel::GetFireInfo(LTVector & vU, LTVector & vR, LTVector & vF,
 		if (g_vtVRHandFire.GetFloat() > 0.0f && VRShared::IsLive())
 		{
 			AMMO* pGA = g_pWeaponMgr->GetAmmo(m_nAmmoId);
+
+			// DECAY POWDER POURS DOWN FROM THE HAND. It is a 100-unit vector shot
+			// along the aim, which suits a flat camera looking at a body; a hand
+			// held out over a body points past it, so the powder landed beyond.
+			// Poured, it lands under the hand, and the reticle (which reads this
+			// same ray) shows the body as the target before the trigger is pulled.
+			if (pGA && pGA->eInstDamageType == DT_GADGET_DECAYPOWDER
+				&& GetConsoleFloat("VRPourDown", 1.0f) > 0.0f)
+			{
+				vF = LTVector(0.0f, -1.0f, 0.0f);
+				vR = LTVector(1.0f, 0.0f, 0.0f);
+				vU = LTVector(0.0f, 0.0f, 1.0f);
+				return LTTRUE;
+			}
+
 			CPlayerStats* pGS = g_pInterfaceMgr->GetPlayerStats();
 			LTVector vGFrom, vGDir;
 			HOBJECT hGad = LTNULL;
@@ -4793,6 +4808,28 @@ LTBOOL CWeaponModel::GetBestAvailableAmmoType(uint8 nWeaponId, int & nAmmoType)
 //
 // ----------------------------------------------------------------------- //
 
+// THE AMMO EACH GUN WAS PUT AWAY WITH. The game gives a gun its highest-priority
+// ammo every time it comes out, so a gun switched to another ammo type and then
+// holstered came back with the first type again, and the clip kept for it
+// (VRPhysical's clip memory, which only applies to the same ammo) was lost with
+// it. Noted as a gun goes away, offered again when it comes out, while there
+// is still some of it. Loads restore their own ammo through the server and do
+// not come this way.
+namespace
+{
+	int s_nAmmoPutAwayWith[256];
+	bool s_bAmmoMemInit = false;
+	void NoteAmmoPutAway(int nWeaponId, int nAmmoId)
+	{
+		if (!s_bAmmoMemInit) { for (int i = 0; i < 256; ++i) s_nAmmoPutAwayWith[i] = WMGR_INVALID_ID; s_bAmmoMemInit = true; }
+		if (nWeaponId >= 0 && nWeaponId < 256) s_nAmmoPutAwayWith[nWeaponId] = nAmmoId;
+	}
+	int AmmoPutAwayWith(int nWeaponId)
+	{
+		return (s_bAmmoMemInit && nWeaponId >= 0 && nWeaponId < 256) ? s_nAmmoPutAwayWith[nWeaponId] : WMGR_INVALID_ID;
+	}
+}
+
 void CWeaponModel::ChangeWeapon(uint8 nCommandId, LTBOOL bCanDeselect, LTBOOL bDontCloseChooser)
 {
 	if (!CanChangeToWeapon(nCommandId)) return;
@@ -4806,6 +4843,9 @@ void CWeaponModel::ChangeWeapon(uint8 nCommandId, LTBOOL bCanDeselect, LTBOOL bD
 	{
 		return;
 	}
+
+	if (m_nWeaponId != WMGR_INVALID_ID && m_nAmmoId != WMGR_INVALID_ID)
+		NoteAmmoPutAway(m_nWeaponId, m_nAmmoId);
 
 	if (!bDontCloseChooser && (g_pInterfaceMgr->IsChoosingWeapon() || g_pInterfaceMgr->IsChoosingAmmo()))
 	{
@@ -4871,6 +4911,20 @@ void CWeaponModel::DoWeaponChange(uint8 nWeaponId)
 		int nAmmoId = WMGR_INVALID_ID;
 		if (GetBestAvailableAmmoType(nWeaponId, nAmmoId) && (nAmmoId != WMGR_INVALID_ID))
 		{
+			// The ammo it was put away with, if this gun takes it and some is left.
+			const int nKept = AmmoPutAwayWith(nWeaponId);
+			WEAPON* pW = g_pWeaponMgr->GetWeapon(nWeaponId);
+			if (pW && nKept != WMGR_INVALID_ID && nKept != nAmmoId && pStats->GetAmmoCount((uint8)nKept) > 0)
+			{
+				for (int i = 0; i < pW->nNumAmmoTypes; ++i)
+				{
+					if (pW->aAmmoTypes[i] != nKept) continue;
+					VRLog::Msg("weapon %d comes out with the ammo it was put away with (%d), not the game's pick (%d)",
+						(int)nWeaponId, nKept, nAmmoId);
+					nAmmoId = nKept;
+					break;
+				}
+			}
 			g_pGameClientShell->ChangeWeapon(nWeaponId, nAmmoId, pStats->GetAmmoCount(nAmmoId));
 		}
 	}

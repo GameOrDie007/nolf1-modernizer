@@ -85,6 +85,9 @@ enum eFolderID
 	FOLDER_ID_VR_CONTROLS,
 	FOLDER_ID_VR_PHYSICAL,	// Physical Play (VRPhysical.h), appended likewise
 	FOLDER_ID_VR_STYLE,		// "How do you want to play?", asked once before the first new game
+	FOLDER_ID_VR_WORLD,		// Hands in the World (VRPhysical.h, round 2), appended likewise
+	FOLDER_ID_VR_GRAPHICS,	// Graphics: resolution, refresh rate, anti-aliasing, stats, the observer view
+	FOLDER_ID_VR_SAVES,		// Saves and Updates: autosave, the update check, the Discord status (VRServices.h)
 
 	//this must be the last id
 	FOLDER_ID_UNASSIGNED,

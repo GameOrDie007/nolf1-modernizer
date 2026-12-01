@@ -164,11 +164,14 @@ LTBOOL CAIPathMgr::FindPath(CAI* pAI, const LTVector& vPosSrc, CAIVolume* pVolum
 
 	// pq is the priority queue (heap) used for dijkstra's
 
-	CFastHeap<CAIVolume, 1024, CompareVolumeDistance> pq;
+	// 16384, was 1024: navigation generated for the multiplayer maps
+	// (VRNav.cpp) runs to 13000 boxes on the largest (Cold Cold Ground), and
+	// every path fails past the limit. 64 KB on the stack.
+	CFastHeap<CAIVolume, 16384, CompareVolumeDistance> pq;
 
 	// Make sure we're not going to blow the heap
 
-	if ( g_pAIVolumeMgr->GetNumVolumes() >= 1024 )
+	if ( g_pAIVolumeMgr->GetNumVolumes() >= 16384 )
 	{
 		return LTFALSE;
 	}

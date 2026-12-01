@@ -14,9 +14,77 @@
 #include "WinUtil.h"
 
 #include "GameClientShell.h"
+#include "FolderMulti.h"
+
+// ---- THE GAME OR DIE SERVER, PINNED ----
+//
+// The internet list came from GameSpy's master server, which is gone, so on its
+// own it is always empty. Every refresh now asks the Game Or Die server directly
+// (ServerListAuxUpdate, the SDK's way to add one server by address), and every
+// rebuild of the list puts it in the FIRST row whatever the sort and the filters
+// say. The row is made in code, so nothing a player does can remove it. Until the
+// server answers, the row still shows (as a placeholder) and joining it goes
+// straight to the address.
+namespace
+{
+	char s_cGodPlaceholder = 0;
+	void* const kGodPlaceholder = &s_cGodPlaceholder;
+	LTBOOL s_bGodAskedAgain = LTFALSE;
+
+	// CGameSpyClientMgr keeps its GServerList private (the library is prebuilt, no
+	// source). The class has no virtual functions: BOOL m_bInit, then the list.
+	struct GSCMLayout { BOOL bInit; GServerList pList; };
+	GServerList GodServerList(CGameSpyClientMgr* pMgr)
+	{
+		if (!pMgr || !pMgr->IsInitialized()) return NULL;
+		const GSCMLayout* p = (const GSCMLayout*)pMgr;
+		return (p->bInit == pMgr->IsInitialized()) ? p->pList : NULL;
+	}
+
+	bool GodAddress(char* szIp, int nIp, int& nPort)
+	{
+		char sz[64];
+		if (!VRGameOrDieServerAddress(sz, sizeof(sz))) return false;
+		nPort = 27888;
+		char* c = strrchr(sz, ':');
+		if (c) { nPort = atoi(c + 1); *c = 0; }
+		strncpy(szIp, sz, nIp - 1);
+		szIp[nIp - 1] = 0;
+		return true;
+	}
+
+	void AskGameOrDie(CGameSpyClientMgr* pMgr)
+	{
+		char szIp[64];
+		int nPort;
+		GServerList L = GodServerList(pMgr);
+		if (!L || !GodAddress(szIp, sizeof(szIp), nPort)) return;
+		ServerListAuxUpdate(L, szIp, nPort, 1, qt_status);
+	}
+
+	// A row's handle to its server. The library may read a handle as the server
+	// itself, so the placeholder's never reaches it.
+	CGameSpyServer* GodSafeServer(CGameSpyClientMgr* pMgr, void* pHandle)
+	{
+		if (!pHandle || pHandle == kGodPlaceholder) return LTNULL;
+		return pMgr->GetServerFromHandle(pHandle);
+	}
+
+	bool IsGameOrDie(CGameSpyServer* pGame)
+	{
+		char szIp[64];
+		int nPort;
+		if (!pGame || !pGame->IsInitialized() || !GodAddress(szIp, sizeof(szIp), nPort)) return false;
+		const char* a = pGame->GetAddress();
+		const size_t n = strlen(szIp);
+		if (!a || strncmp(a, szIp, n) != 0 || (a[n] != 0 && a[n] != ':')) return false;
+		return pGame->GetIntValue("hostport", nPort) == nPort;
+	}
+}
 extern CGameClientShell* g_pGameClientShell;
 
 extern VarTrack g_vtPlayerName;
+extern const char* VRNetPlayerName();
 
 
 // Defines...
@@ -627,6 +695,16 @@ void CFolderJoin::UpdateGetServices(HSURFACE hDestSurf)
 	{
 		case sl_idle:		// done updating
 		{
+			// The master-list pass can drop a query asked during it: if the Game Or Die
+			// server is not in the list, ask once more before calling the refresh done.
+			if (!s_bGodAskedAgain)
+			{
+				s_bGodAskedAgain = LTTRUE;
+				LTBOOL bHave = LTFALSE;
+				for (CGameSpyServer* p = GetGameSpyClientMgr()->GetFirstServer(); p && p->IsInitialized(); p = GetGameSpyClientMgr()->GetNextServer())
+					if (IsGameOrDie(p)) { bHave = LTTRUE; break; }
+				if (!bHave) { AskGameOrDie(GetGameSpyClientMgr()); break; }
+			}
 			SortServers();
 			m_bNeedServerSorting = FALSE;
 			HSTRING hStr = g_pLTClient->FormatString(IDS_STATUS_QUERYDONE);
@@ -769,6 +847,8 @@ void CFolderJoin::SetState(int nNewState)
 		{
             SetCurGameServerHandle(LTNULL);
 			GetGameSpyClientMgr()->RefreshServers();
+			AskGameOrDie(GetGameSpyClientMgr());		// the pinned server, by address
+			s_bGodAskedAgain = LTFALSE;
             m_bNeedServerSorting = LTTRUE;
             UpdateLists(LTTRUE);
 			break;
@@ -863,9 +943,16 @@ void CFolderJoin::SetDummyStatusState(HSTRING hStr, uint32 dwWaitTime, int nNext
 
 void CFolderJoin::JoinCurGame(LTBOOL bPasswordSet)
 {
+	// The pinned row before the server has answered: straight to its address.
+	if (m_pCurServerHandle == kGodPlaceholder)
+	{
+		VRJoinGameOrDieServer();
+		return;
+	}
+
 	// Get the currently selected game server...
 
-	CGameSpyServer* pGame = GetGameSpyClientMgr()->GetServerFromHandle(m_pCurServerHandle);
+	CGameSpyServer* pGame = GodSafeServer(GetGameSpyClientMgr(), m_pCurServerHandle);
     if (!pGame) return;
 
 	if (IsCurrentGame(pGame))
@@ -959,7 +1046,7 @@ LTBOOL CFolderJoin::DoJoinGame(CGameSpyServer* pGame)
 	// Setup our client...
 
 	clientData.m_dwTeam = (uint32)GetConsoleInt("NetPlayerTeam",0);
-	SAFE_STRCPY(clientData.m_sName,g_vtPlayerName.GetStr());
+	SAFE_STRCPY(clientData.m_sName,VRNetPlayerName());
 
 	req.m_pClientData = &clientData;
 	req.m_ClientDataLen = sizeof( clientData );
@@ -1138,7 +1225,7 @@ uint32 CFolderJoin::OnCommand(uint32 dwCommand, uint32 dwParam1, uint32 dwParam2
 		} break;
 	case CMD_JOIN:
 		{
-			CGameSpyServer* pGame = GetGameSpyClientMgr()->GetServerFromHandle(m_pCurServerHandle);
+			CGameSpyServer* pGame = GodSafeServer(GetGameSpyClientMgr(), m_pCurServerHandle);
 		    if (g_pGameClientShell->IsInWorld() && pGame)
 		    {
 
@@ -1326,6 +1413,31 @@ int CFolderJoin::AddServerCtrl(CGameSpyServer* pGame)
     pCtrl = CreateStaticTextItem(sTemp,LTNULL,LTNULL,nMapWidth,pFont->GetHeight(),LTFALSE,pFont);
     pGroup->AddControl(pCtrl,pos,LTTRUE);
 
+	return m_pServerList->AddControl(pGroup);
+}
+
+
+// The Game Or Die server's row while it has not answered the list's query: its
+// name, and the rest unknown. Same columns as AddServerCtrl.
+int CFolderJoin::AddGodPlaceholderCtrl()
+{
+	auto yr = g_pInterfaceResMgr->GetYRatio();
+	CLTGUIFont *pFont = GetSmallFont();
+    CGroupCtrl *pGroup = CreateGroup(nServerGroupWidth,pFont->GetHeight(),LTNULL);
+    LTIntPt pos(0,0);
+    pGroup->SetParam1((uint32)kGodPlaceholder);
+
+    CStaticTextCtrl *pCtrl = CreateStaticTextItem("Game Or Die",CMD_SELECT_SERVER,LTNULL,nGameWidth,pFont->GetHeight(),LTFALSE,pFont);
+    pGroup->AddControl(pCtrl,pos,LTTRUE);
+	pos.x += (nGameWidth+nGap) * yr;
+    pCtrl = CreateStaticTextItem("-",LTNULL,LTNULL,nPlayerWidth,pFont->GetHeight(),LTFALSE,pFont);
+    pGroup->AddControl(pCtrl,pos,LTTRUE);
+	pos.x += (nPlayerWidth+nGap) * yr;
+    pCtrl = CreateStaticTextItem("???",LTNULL,LTNULL,nPingWidth,pFont->GetHeight(),LTFALSE,pFont);
+    pGroup->AddControl(pCtrl,pos,LTTRUE);
+	pos.x += (nPingWidth+nGap) * yr;
+    pCtrl = CreateStaticTextItem("deathmatch",LTNULL,LTNULL,nTypeWidth,pFont->GetHeight(),LTFALSE,pFont);
+    pGroup->AddControl(pCtrl,pos,LTTRUE);
 	return m_pServerList->AddControl(pGroup);
 }
 
@@ -1547,11 +1659,30 @@ void CFolderJoin::UpdateServers(LTBOOL bForce)
 
 	m_pServerList->RemoveAllControls();
 
-    CGameSpyServer* pGame = GetGameSpyClientMgr()->GetFirstServer();
+	// THE GAME OR DIE SERVER FIRST, always, past every filter and sort.
 	int nIndex = -1;
+	{
+		void* pGodHandle = kGodPlaceholder;
+		for (CGameSpyServer* p = GetGameSpyClientMgr()->GetFirstServer(); p && p->IsInitialized(); p = GetGameSpyClientMgr()->GetNextServer())
+			if (IsGameOrDie(p)) { pGodHandle = p->GetHandle(); nIndex = AddServerCtrl(p); break; }
+		if (nIndex < 0) nIndex = AddGodPlaceholderCtrl();
+		if (pGodHandle == pCurHandle)
+		{
+			m_pServerList->SelectItem(nIndex);
+            bSelSet = LTTRUE;
+		}
+	}
+
+    CGameSpyServer* pGame = GetGameSpyClientMgr()->GetFirstServer();
 
 	while (pGame && pGame->IsInitialized())
 	{
+		if (IsGameOrDie(pGame))		// already in the first row
+		{
+            pGame = GetGameSpyClientMgr()->GetNextServer();
+			continue;
+		}
+
 		// Check our filters...
 
         LTBOOL bPass = LTTRUE;
@@ -1672,7 +1803,7 @@ void CFolderJoin::UpdatePlayers(LTBOOL bForce)
 	void* pHandle = GetCurGameServerHandle();
 	if (!pHandle) return;
 
-	CGameSpyServer* pGame = GetGameSpyClientMgr()->GetServerFromHandle(pHandle);
+	CGameSpyServer* pGame = GodSafeServer(GetGameSpyClientMgr(), pHandle);
 	if (!pGame) return;
 	if (!pGame->IsInitialized()) return;
 
@@ -1750,7 +1881,7 @@ void CFolderJoin::UpdateOptions(LTBOOL bForce)
 	void* pHandle = GetCurGameServerHandle();
 	if (!pHandle) return;
 
-	CGameSpyServer* pGame = GetGameSpyClientMgr()->GetServerFromHandle(pHandle);
+	CGameSpyServer* pGame = GodSafeServer(GetGameSpyClientMgr(), pHandle);
 	if (!pGame) return;
 	if (!pGame->IsInitialized()) return;
 
@@ -1877,7 +2008,7 @@ void CFolderJoin::SortPlayers()
 
 	// Get the server from the handle...
 
-	CGameSpyServer* pGame = GetGameSpyClientMgr()->GetServerFromHandle(GetCurGameServerHandle());
+	CGameSpyServer* pGame = GodSafeServer(GetGameSpyClientMgr(), GetCurGameServerHandle());
 	if (!pGame) return;
 
 	pGame->UpdatePlayers();

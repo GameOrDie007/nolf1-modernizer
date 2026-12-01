@@ -91,6 +91,11 @@ class CAIVolume
 		void Save(HMESSAGEWRITE hWrite);
 
 		void Init(int32 iVolume, const AIVolume& vol);
+
+		// A box made by VRNav.cpp rather than placed in the map: plain floor,
+		// no doors, stairs, ledge or view nodes.
+
+		void InitBox(int32 iVolume, const char* szName, const LTVector& vMin, const LTVector& vMax);
 		void InitNeighbors(CAIVolume** apVolumeNeighbors, uint32 cNeighbors);
 
 		// Handlers

@@ -12,6 +12,8 @@
 
 #include "stdafx.h"
 #include "PlayerObj.h"
+#include "PickupItem.h"
+#include "ProjectileTypes.h"
 #include "iltserver.h"
 #include "CommandIds.h"
 #include "ServerUtilities.h"
@@ -4662,6 +4664,68 @@ void CPlayerObj::HandleClientMsg(HMESSAGEREAD hRead)
 		{
 			extern int g_nVRPaintballServer;
 			g_nVRPaintballServer = (int)g_pLTServer->ReadFromMessageByte(hRead);
+		}
+		break;
+
+		// VR PHYSICAL PLAY. The client says what the hand did; the reach and
+		// the line of sight are checked here, so a hand cannot take anything
+		// the player could not.
+		case CP_VRPULL :
+		{
+			HOBJECT hObj = g_pLTServer->ReadFromMessageObject(hRead);
+			if (!hObj || IsDead()) break;
+			static HCLASS s_hPickup = LTNULL;
+			if (!s_hPickup) s_hPickup = g_pLTServer->GetClass("PickupItem");
+			if (!s_hPickup || !g_pLTServer->IsKindOf(g_pLTServer->GetObjectClass(hObj), s_hPickup)) break;
+			LTVector vMe, vIt;
+			g_pLTServer->GetObjectPos(m_hObject, &vMe);
+			g_pLTServer->GetObjectPos(hObj, &vIt);
+			if ((vIt - vMe).Mag() > 300.0f) break;		// 5 m
+			IntersectQuery q; IntersectInfo ii;
+			q.m_From = vMe;
+			q.m_To = vIt;
+			q.m_Flags = INTERSECT_HPOLY | IGNORE_NONSOLID;
+			if (g_pLTServer->IntersectSegment(&q, &ii) && (ii.m_Point - vIt).Mag() > 20.0f) break;	// a wall between
+			PickupItem* pItem = (PickupItem*)g_pLTServer->HandleToObject(hObj);
+			if (pItem) pItem->VRPullTouch(m_hObject);
+		}
+		break;
+
+		case CP_VRCATCH :
+		{
+			HOBJECT hObj = g_pLTServer->ReadFromMessageObject(hRead);
+			if (!hObj || IsDead()) break;
+			static HCLASS s_hGrenade = LTNULL;
+			if (!s_hGrenade) s_hGrenade = g_pLTServer->GetClass("CGrenade");
+			if (!s_hGrenade || !g_pLTServer->IsKindOf(g_pLTServer->GetObjectClass(hObj), s_hGrenade)) break;
+			LTVector vMe, vIt;
+			g_pLTServer->GetObjectPos(m_hObject, &vMe);
+			g_pLTServer->GetObjectPos(hObj, &vIt);
+			if ((vIt - vMe).Mag() > 180.0f) break;		// 3 m: the arm's reach and a fast grenade's frame
+			CGrenade* pGren = (CGrenade*)g_pLTServer->HandleToObject(hObj);
+			if (pGren) pGren->VRHold(m_hObject);
+		}
+		break;
+
+		case CP_VRTHROWBACK :
+		{
+			HOBJECT hObj = g_pLTServer->ReadFromMessageObject(hRead);
+			LTVector vPos, vVel;
+			g_pLTServer->ReadFromMessageVector(hRead, &vPos);
+			g_pLTServer->ReadFromMessageVector(hRead, &vVel);
+			if (!hObj) break;
+			static HCLASS s_hGrenade2 = LTNULL;
+			if (!s_hGrenade2) s_hGrenade2 = g_pLTServer->GetClass("CGrenade");
+			if (!s_hGrenade2 || !g_pLTServer->IsKindOf(g_pLTServer->GetObjectClass(hObj), s_hGrenade2)) break;
+			CGrenade* pGren = (CGrenade*)g_pLTServer->HandleToObject(hObj);
+			if (!pGren || !pGren->VRHeld()) break;
+			// The hand is near the player, whatever the client says.
+			LTVector vMe;
+			g_pLTServer->GetObjectPos(m_hObject, &vMe);
+			LTVector d = vPos - vMe;
+			if (d.Mag() > 90.0f) { d.Norm(); vPos = vMe + d * 90.0f; }
+			if (vVel.Mag() > 2500.0f) { vVel.Norm(); vVel *= 2500.0f; }
+			pGren->VRThrow(m_hObject, vPos, vVel);
 		}
 		break;
 

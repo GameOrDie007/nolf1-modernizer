@@ -437,6 +437,9 @@ void CFolderMgr::AddFolder(eFolderID folderID)
 	case FOLDER_ID_VR_CONTROLS:
 	case FOLDER_ID_VR_PHYSICAL:
 	case FOLDER_ID_VR_STYLE:
+	case FOLDER_ID_VR_WORLD:
+	case FOLDER_ID_VR_GRAPHICS:
+	case FOLDER_ID_VR_SAVES:
 		pFolder = debug_new(CFolderVR);
 		break;
 

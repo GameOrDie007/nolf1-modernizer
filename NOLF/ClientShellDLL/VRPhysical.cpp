@@ -26,8 +26,12 @@
 #include "FXButeMgr.h"
 #include "VRPrims.h"
 #include "VRHands.h"
+#include "VRGunParts.h"
+#include "VRMagModels.h"
 #include "InterfaceMgr.h"
 #include "Overlays.h"
+#include "ContainerCodes.h"
+#include "ProjectileFX.h"
 
 #include <math.h>
 
@@ -139,6 +143,54 @@ namespace
 	float    s_fThrowSpeed = 0.0f;	// m/s, the hand's
 	bool s_bGlassesOn = false;	// the sunglasses in hand are at the eyes, worn
 	int  s_nSaidSwitches = -1;
+
+	// --- round 2 of the last big update ------------------------------------
+	int    s_nWeight = 0;			// VRGunWeight: 0 off, 1 light, 2 heavy
+	bool   s_bPassGun = true;		// VRPassGun
+	int    s_nHints = 1;			// VRReloadHints: 0 off, 1 until learned, 2 always
+	// gun weight and the kick
+	float  s_fWYaw = 0.0f, s_fWPitch = 0.0f, s_fWPrevYaw = 0.0f, s_fWPrevPitch = 0.0f;
+	float  s_fWGate = 0.0f, s_fKick = 0.0f;
+	bool   s_bWInit = false;
+	double s_tWLast = 0.0, s_tWSaid = 0.0;
+	int    s_nWWeapon = -1;
+	// pass the gun
+	bool   s_bPassed = false;		// the gun is in the other hand from the Leftorium's
+	bool   s_bPassArmed = false;
+	double s_tPassArm = 0.0, s_tPassAt = -10.0;
+	int    s_nSwapSettle = 0;		// frames after the hands swap: no grip edges
+	// reload hints: clean reloads in a row per weapon
+	int    s_nInARow[256];
+	bool   s_bInARowInit = false;
+	// dropped magazines
+	struct Mag { LTVector p, v, ax[3]; float h[3]; bool bRest, bLive, bRounds; double tBorn; int nWeapon; };
+	const int kMags = 8;
+	Mag    s_Mag[kMags];
+	int    s_nMagNext = 0;
+	double s_tMagLast = 0.0;
+	// climbing and swimming by hand: the body's state from the move code, the
+	// push back to it
+	bool   s_bOnLadder = false, s_bInWater = false;
+	bool   s_bClimbHold[2] = { false, false };
+	int    s_nClimbLead = -1;		// the newest hand on the ladder, -1 none
+	bool   s_bClimbing = false;
+	float  s_fClimbVy = 0.0f;		// WORLD units a second, up
+	LTVector s_vSwimAdd(0.0f, 0.0f, 0.0f);	// WORLD units a second, to add once
+	bool   s_bSwimPush = false;
+	double s_tSwimLast = 0.0;
+	// grab from a distance
+	HOBJECT s_hFarTarget = LTNULL;		// the pickup the hand points at
+	int     s_nFarHand = -1;
+	bool    s_bFarArmed = false;			// the grip closed on it
+	double  s_tFarArm = 0.0;
+	float   s_fFarArmReach = 0.0f;			// hand to head when the grip closed, metres
+	HOBJECT s_hFarFlying = LTNULL;		// on its way to the palm
+	LTVector s_vFarFrom(0.0f, 0.0f, 0.0f);
+	double  s_tFarFly = 0.0;
+	bool    s_bFarSent = false;
+	// a caught grenade
+	HOBJECT s_hHeldGrenade = LTNULL;
+	int     s_nHeldHand = -1;
 
 	double NowSec()
 	{
@@ -263,8 +315,10 @@ namespace
 		if (nCat < 0) return -1;
 		const int l = s_nLastUsed[nCat];
 		if (l >= 0 && Drawable(pWM, pStats, l) && !AssignedElsewhere(l, nSlot)) return l;
+		// None used yet: the best of its kind the player owns, the highest in the
+		// game's weapon order (the house standard).
 		const int n = g_pWeaponMgr ? g_pWeaponMgr->GetNumWeapons() : 0;
-		for (int i = 0; i < n; ++i)
+		for (int i = n - 1; i >= 0; --i)
 			if (CategoryOf(i) == nCat && Drawable(pWM, pStats, i) && !AssignedElsewhere(i, nSlot)) return i;
 		return -1;
 	}
@@ -307,12 +361,15 @@ namespace
 		s_bHolsters = GetConsoleFloat("VRHolsters", 0.0f) > 0.0f;
 		s_bManual   = GetConsoleFloat("VRManualReload", 0.0f) > 0.0f;
 		s_bMelee    = GetConsoleFloat("VRSwingMelee", 0.0f) > 0.0f;
-		s_bWrist    = GetConsoleFloat("VRWristHud", 0.0f) > 0.0f;
+		s_bWrist    = GetConsoleFloat("VRWristHud", 1.0f) > 0.0f;
 		s_bGlasses  = GetConsoleFloat("VRGlassesToFace", 0.0f) > 0.0f;
 		s_bThrow    = GetConsoleFloat("VRThrowByHand", 0.0f) > 0.0f;
-		s_bTwoHand  = GetConsoleFloat("VRTwoHanded", 0.0f) > 0.0f;
+		s_bTwoHand  = GetConsoleFloat("VRTwoHanded", 1.0f) > 0.0f;
 		s_bRack     = GetConsoleFloat("VRRackSlide", 0.0f) > 0.0f;
 		s_bGunAmmo  = GetConsoleFloat("VRAmmoOnGun", 0.0f) > 0.0f;
+		s_nWeight   = (int)(GetConsoleFloat("VRGunWeight", 0.0f) + 0.5f);
+		s_bPassGun  = GetConsoleFloat("VRPassGun", 1.0f) > 0.0f;
+		s_nHints    = (int)(GetConsoleFloat("VRReloadHints", 1.0f) + 0.5f);
 		const int n = (s_bHolsters ? 1 : 0) | (s_bManual ? 2 : 0) | (s_bMelee ? 4 : 0) | (s_bWrist ? 8 : 0)
 					| (s_bGlasses ? 16 : 0) | (s_bThrow ? 32 : 0) | (s_bTwoHand ? 64 : 0)
 					| (s_bRack ? 128 : 0) | (s_bGunAmmo ? 256 : 0);
@@ -340,6 +397,10 @@ namespace
 			// belong to the other hand now.
 			s_bSwapWas = bSwap;
 			for (int h = 0; h < 2; ++h) { s_h[h].nCount = 0; s_h[h].nPeakWin = 0; }
+			// The snapshot swaps at its next read, a frame after the flag: for three
+			// frames no grip opens or closes, and a held grip stays taken until it
+			// opens, so the hand that just took the gun does not also draw or run.
+			s_nSwapSettle = 3;
 		}
 		if (s.nFrameCounter == s_nLastHostFrame) return;	// no new pose: speeds stand
 		s_nLastHostFrame = s.nFrameCounter;
@@ -437,6 +498,9 @@ namespace
 			if (kSlots[sl].nHand != nHand) continue;
 			if (sl == SLOT_POUCH && !s_bManual) continue;
 			if (sl != SLOT_POUCH && !s_bHolsters) continue;
+			// THE HOUSE STANDARD: two holsters and the pouch, nothing else on the body.
+			// The gadgets (chest) and the coin and lipsticks (belt) live in the wheel.
+			if (sl == SLOT_CHEST || sl == SLOT_BELT) continue;
 			float c[3]; SlotPoint(sl, c);
 			const float d = Dist3(p, c);
 			if (d < kSlots[sl].r && d < fBest) { fBest = d; nBest = sl; }
@@ -478,8 +542,9 @@ namespace
 			Buzz(1, 0.5f, 30.0f);
 			return;
 		}
-		// Nothing of its kind: the weapon in the hand is stowed here.
-		if (!bFists && nCur >= 0 && nMelee >= 0 && g_pWeaponMgr->IsValidWeapon(nMelee))
+		// Nothing of its kind: the weapon in the hand is stowed here, if it is of the
+		// holster's kind (a one-handed gun at the hip, a long gun at the shoulder).
+		if (!bFists && nCur >= 0 && nMelee >= 0 && g_pWeaponMgr->IsValidWeapon(nMelee) && CategoryOf(nCur) == d.nCat)
 		{
 			for (int s = 0; s < SLOT_COUNT; ++s) if (s_nAssigned[s] == nCur) s_nAssigned[s] = -1;
 			s_nAssigned[nSlot] = nCur;
@@ -492,6 +557,7 @@ namespace
 		}
 		VRLog::Msg("VRHolster: grip at the %s (%.2f m) - it holds no %s the player has, and the hand is empty",
 			d.pName, fDist, kCatName[d.nCat]);
+		Buzz(1, 0.12f, 10.0f);		// the refused buzz: an empty holster
 	}
 
 	// --- manual reload -----------------------------------------------------
@@ -506,6 +572,11 @@ namespace
 		const LTVector b = a + LTVector(f[0], f[1], f[2]) * 0.22f;
 		return SegDist(a, b, LTVector(p[0], p[1], p[2]));
 	}
+
+	// below
+	void HandAxes(const VRHandState& h, float* r, float* u, float* f);
+	void NoteReload(int nW, bool bClean);
+	bool DropMag(const VRSharedState& s, int nHand, bool bLong, bool bRounds, const float* pAt, const float* pVel, int nWeapon);
 
 	void UpdateReload(const VRSharedState& s, CWeaponModel* pWM, CPlayerStats* pStats, bool bGripDownOff,
 					  bool bGripUpOff, int nOffSlot, float fOffSlotDist)
@@ -545,6 +616,16 @@ namespace
 				s_bClipInHand = false;
 				VRLog::Msg("VRReload: the off hand let go of the clip %.2f m from the gun - it fell; take another",
 					DistToGun(s, op));
+				NoteReload(nWeapon, false);
+				{
+					const VRHandState& o = s.Hands[0];
+					float cr[3], cu[3], cf[3];
+					HandAxes(o, cr, cu, cf);
+					float dPalm[3]; VRShared::PalmShift(0, dPalm);
+					float p[3];
+					for (int a = 0; a < 3; ++a) p[a] = (&o.fPosX)[a] + dPalm[a] + cf[a] * 0.01f + cu[a] * 0.02f;
+					DropMag(s, 0, CategoryOf(nWeapon) == CAT_LONG, true, p, s_h[0].v, nWeapon);
+				}
 				return;
 			}
 			const float fD = DistToGun(s, op);
@@ -557,6 +638,7 @@ namespace
 					g_pClientSoundMgr->PlaySoundLocal(pW->szReloadSounds[0], SOUNDPRIORITY_PLAYER_HIGH);
 				VRLog::Msg("VRReload: clip IN - %s now %d in the clip (%d rounds in all); the off hand reached"
 					" %.2f m from the gun", pW ? pW->szName : "?", pWM->GetAmmoInClip(), nRounds, fD);
+				NoteReload(nWeapon, true);
 				Buzz(1, 0.7f, 50.0f);
 				Buzz(0, 0.7f, 50.0f);
 				// Fired empty, the slide stayed back: it has to be pulled before
@@ -584,6 +666,15 @@ namespace
 	// THE SLIDE AND THE MAGAZINE AS DRAWN: back with the off hand while it
 	// pulls, back and held there once the gun has fired its clip empty, home
 	// otherwise; the gun's own magazine gone while the clip is out.
+	// LOCKED BACK after the last round: the slide held part way, where the slide
+	// stop catches it, not the full stroke a hand gives it (the full stroke
+	// read as too far back in the headset, test52). VRSlideLock, of the stroke.
+	float LockBack()
+	{
+		const float f = GetConsoleFloat("VRSlideLock", 0.45f);
+		return (f < 0.0f) ? 0.0f : (f > 1.0f) ? 1.0f : f;
+	}
+
 	void UpdateSlideState(const VRSharedState& s, CWeaponModel* pWM)
 	{
 		s_fSlideBack = 0.0f;
@@ -600,9 +691,10 @@ namespace
 			const float fPull = GetConsoleFloat("VRRackPull", 0.045f);
 			float t = (s_fRackFrom - fAlong) / (fPull > 0.005f ? fPull : 0.045f);
 			s_fSlideBack = (t < 0.0f) ? 0.0f : (t > 1.0f) ? 1.0f : t;
+			if (s_bNeedRack && s_fSlideBack < LockBack()) s_fSlideBack = LockBack();
 		}
 		else if (s_bNeedRack || (s_bRanDry && pWM->GetAmmoInClip() <= 0))
-			s_fSlideBack = 1.0f;
+			s_fSlideBack = LockBack();
 	}
 
 	void UpdateRack(const VRSharedState& s, CWeaponModel* pWM, bool bGripDownOff, bool bGripUpOff)
@@ -660,17 +752,28 @@ namespace
 	}
 
 	// --- the clip in the hand ----------------------------------------------
-	// NOLF has no magazine model, so ours: from the moment the off hand takes a
-	// clip from the pouch until it goes in or is dropped, a dark magazine with
-	// the brass of its top round showing, standing up in the off hand's palm.
-	// A rifle's is bigger. VRClipShow 0 hides it.
+	// From the moment the off hand takes a clip from the pouch until it goes in
+	// or is dropped, the gun's own magazine in the off hand's palm (the crossbow's
+	// bolt, the revolver's rounds, the spear): VRMagModels. A gun whose model has
+	// no magazine of its own gets a dark box with the brass of its top round
+	// showing, a rifle's bigger. VRClipShow 0 hides it.
 	void UpdateClipInHand(const VRSharedState& s, CWeaponModel* pWM)
 	{
+		VRMagModels::SetHeld(false, LTVector(0.0f, 0.0f, 0.0f), LTNULL);
+		LTVector vEye, vR, vU, vF;
+		if (!CameraFrame(vEye, vR, vU, vF)) return;
+		// The gun hand's frame, which the gun's own magazine is read against.
+		if (s.Hands[1].nActive)
+		{
+			float gr[3], gu[3], gf[3];
+			HandAxes(s.Hands[1], gr, gu, gf);
+			const LTVector ax[3] = { TrackDirToWorld(gr, vR, vU, vF), TrackDirToWorld(gu, vR, vU, vF),
+									 TrackDirToWorld(gf, vR, vU, vF) };
+			VRMagModels::SetGunHand(ax);
+		}
 		if (!s_bClipInHand || !pWM || GetConsoleFloat("VRClipShow", 1.0f) <= 0.0f) return;
 		const VRHandState& o = s.Hands[0];
 		if (!o.nActive) return;
-		LTVector vEye, vR, vU, vF;
-		if (!CameraFrame(vEye, vR, vU, vF)) return;
 		float cr[3], cu[3], cf[3];
 		HandAxes(o, cr, cu, cf);
 		float dPalm[3]; VRShared::PalmShift(0, dPalm);
@@ -680,6 +783,14 @@ namespace
 		const float hd = bLong ? 0.032f : 0.016f;	// half: front to back
 		float c[3];
 		for (int a = 0; a < 3; ++a) c[a] = (&o.fPosX)[a] + dPalm[a] + cf[a] * 0.01f + cu[a] * 0.02f;
+		// THE GUN'S OWN MAGAZINE, where the gun has one (VRMagModels): the drawn
+		// gun's magazine parts move into this hand. The box is for the rest.
+		{
+			const LTVector ax[3] = { TrackDirToWorld(cr, vR, vU, vF), TrackDirToWorld(cu, vR, vU, vF),
+									 TrackDirToWorld(cf, vR, vU, vF) };
+			VRMagModels::SetHeld(true, TrackToWorld(s, c, vEye, vR, vU, vF), ax);
+			if (VRMagModels::HaveShape(pWM->GetWeaponId())) return;
+		}
 		LTVector vW[8];
 		for (int i = 0; i < 8; ++i)
 		{
@@ -690,6 +801,741 @@ namespace
 		}
 		static const float kBody[3] = { 0.20f, 0.20f, 0.23f }, kBrass[3] = { 0.72f, 0.56f, 0.24f };
 		VRPrims_SetSolidBox(vW, kBody, kBrass);
+	}
+
+	// --- gun weight and the game's kick (VRGunWeight) -----------------------
+	// A real gun trails a fast swing a little and comes up when it fires. The
+	// drawn gun and the shot both read the snapshot's gun hand, so turning that
+	// aim is all it takes: the shot still goes where the gun is drawn. Slow
+	// aiming is left alone (under 40 degrees a second the trail fades out), so a
+	// careful aim lands where the hand points. Two hands on a long gun carry a
+	// third of the weight and half the kick. The kick is the game's own number
+	// for the weapon and its ammo (FireRecoilPitch x FireRecoilMult, degrees),
+	// the pitch the flat game puts into the view. 0 off: the default, since it
+	// changes how aiming feels; 1 light, 2 heavy.
+	float WeightOf(int nId)
+	{
+		WEAPON* pW = (g_pWeaponMgr && nId >= 0) ? g_pWeaponMgr->GetWeapon(nId) : LTNULL;
+		if (!pW) return 0.0f;
+		if (strstr(pW->szName, "auncher")) return 1.0f;		// the rocket and grenade launchers
+		switch (CategoryOf(nId))
+		{
+		case CAT_SIDEARM: return 0.35f;
+		case CAT_LONG:    return 0.75f;
+		default:          return 0.0f;	// gadgets, the thrown things and the fists weigh nothing
+		}
+	}
+
+	float WrapDeg(float d)
+	{
+		while (d > 180.0f) d -= 360.0f;
+		while (d < -180.0f) d += 360.0f;
+		return d;
+	}
+
+	void UpdateWeight(const VRSharedState& s, int nCurW, bool bOn)
+	{
+		float dt = (float)(s_tNow - s_tWLast);
+		s_tWLast = s_tNow;
+		if (dt < 0.0f || dt > 0.1f) dt = 0.0f;
+		const float fTarY = s.Hands[1].fYawDeg, fTarP = s.Hands[1].fPitchDeg;
+		const float fW = WeightOf(nCurW);
+		if (!bOn || s_nWeight <= 0 || !s.Hands[1].nActive || fW <= 0.0f)
+		{
+			s_bWInit = false;
+			s_fKick = 0.0f;
+			s_fWGate = 0.0f;
+			return;
+		}
+		if (!s_bWInit || nCurW != s_nWWeapon || dt <= 0.0f)
+		{
+			s_bWInit = true;
+			s_nWWeapon = nCurW;
+			s_fWYaw = s_fWPrevYaw = fTarY;
+			s_fWPitch = s_fWPrevPitch = fTarP;
+			if (dt <= 0.0f) return;
+		}
+		// how fast the hand is turning, degrees a second
+		const float dY = WrapDeg(fTarY - s_fWPrevYaw), dP = fTarP - s_fWPrevPitch;
+		s_fWPrevYaw = fTarY;
+		s_fWPrevPitch = fTarP;
+		const float fRate = (float)sqrt(dY * dY + dP * dP) / dt;
+		float g = (fRate - 40.0f) / 160.0f;
+		g = (g < 0.0f) ? 0.0f : (g > 1.0f) ? 1.0f : g;
+		s_fWGate += (g - s_fWGate) * (1.0f - (float)exp(-dt / 0.10f));
+		float fTau = ((s_nWeight >= 2) ? 0.12f : 0.06f) * fW * s_fWGate;
+		if (s_bTwoHandOn) fTau /= 3.0f;
+		const float a = (fTau > 0.002f) ? 1.0f - (float)exp(-dt / fTau) : 1.0f;
+		s_fWYaw = WrapDeg(s_fWYaw + WrapDeg(fTarY - s_fWYaw) * a);
+		s_fWPitch += (fTarP - s_fWPitch) * a;
+		// the kick comes back down in about a tenth of a second
+		s_fKick *= (float)exp(-dt / 0.10f);
+		if (s_fKick < 0.01f) s_fKick = 0.0f;
+		const float fKick = s_bTwoHandOn ? s_fKick * 0.5f : s_fKick;
+		float fP = s_fWPitch + fKick;
+		if (fP > 89.0f) fP = 89.0f;
+		VRShared::OverrideGunAim(s_fWYaw, fP);
+		const float fTrail = (float)sqrt(WrapDeg(fTarY - s_fWYaw) * WrapDeg(fTarY - s_fWYaw)
+										 + (fTarP - s_fWPitch) * (fTarP - s_fWPitch));
+		if ((fTrail > 3.0f || fKick > 3.0f) && s_tNow - s_tWSaid > 2.0)
+		{
+			s_tWSaid = s_tNow;
+			VRLog::Msg("VRGunWeight: %s %s trails the hand by %.1f deg turning at %.0f deg/s, kick %.1f deg%s",
+				s_nWeight >= 2 ? "heavy" : "light", WeaponName(nCurW), fTrail, fRate, fKick,
+				s_bTwoHandOn ? " (two hands)" : "");
+		}
+	}
+
+	// --- pass the gun (VRPassGun) -------------------------------------------
+	// The off hand takes the gun from the gun hand, the way a person does: its
+	// grip closes ON the gun hand (within VRPassReach, 12 cm, and not out along
+	// the barrel, where a long gun's front is) and pulls away 25 cm with the
+	// grip still closed, quickly (inside a second, the hand moving). A grip
+	// that stays on the gun is the pistol's support hand, as it always was.
+	// The gun then lives in the other hand: the Leftorium, flipped for now, so
+	// everything that follows the gun hand follows it (the holsters on the gun
+	// hand's side, the ammo pouch on the other). The same move passes it back.
+	// Dying, or a new level, puts it back in the hand the Leftorium names.
+	void UpdatePass(const VRSharedState& s, int nCurW, bool bOn, bool bDownOff, int nOffSlot)
+	{
+		const VRHandState& g = s.Hands[1];
+		const VRHandState& o = s.Hands[0];
+		if (!s_bPassGun || !bOn || !g.nActive || !o.nActive || CategoryOf(nCurW) == CAT_NONE)
+		{
+			s_bPassArmed = false;
+			return;
+		}
+		const bool bOffGrip = (o.nButtons & VRBTN_GRIP) != 0 || o.fGrip > 0.5f;
+		float dPalm[3]; VRShared::GunPalmShift(dPalm);
+		const float r[3] = { o.fPosX - (g.fPosX + dPalm[0]), o.fPosY - (g.fPosY + dPalm[1]),
+							 o.fPosZ - (g.fPosZ + dPalm[2]) };
+		const float fDist = Len3(r);
+		if (!s_bPassArmed)
+		{
+			if (bDownOff && nOffSlot < 0 && !s_h[0].bTaken && !s_bTwoHandOn && !s_bClipInHand && !s_bRacking
+				&& s_tNow - s_tPassAt > 0.5)
+			{
+				float f[3]; HandForward(g, f);
+				const float fAlong = r[0] * f[0] + r[1] * f[1] + r[2] * f[2];
+				if (fDist < GetConsoleFloat("VRPassReach", 0.12f) && fAlong < 0.07f)
+				{
+					s_bPassArmed = true;
+					s_tPassArm = s_tNow;
+				}
+			}
+			return;
+		}
+		if (!bOffGrip || s_h[0].bTaken || s_bTwoHandOn || s_tNow - s_tPassArm > 1.0)
+		{
+			s_bPassArmed = false;
+			return;
+		}
+		if (fDist > GetConsoleFloat("VRPassPull", 0.25f) && s_h[0].fSpeed > 0.6f)
+		{
+			s_bPassArmed = false;
+			s_bPassed = !s_bPassed;
+			s_tPassAt = s_tNow;
+			s_h[0].bTaken = true;
+			Buzz(0, 0.6f, 40.0f);
+			Buzz(1, 0.3f, 20.0f);
+			const bool bLeft = (GetConsoleFloat("VRLeftorium", 0.0f) > 0.0f) != s_bPassed;
+			VRLog::Msg("VRPassGun: the %s is now in the %s hand (%s; pulled %.2f m at %.1f m/s, %.2f s after the grip)",
+				WeaponName(nCurW), bLeft ? "LEFT" : "right", s_bPassed ? "passed" : "back where the Leftorium has it",
+				fDist, s_h[0].fSpeed, s_tNow - s_tPassArm);
+		}
+	}
+
+	// --- reload hints (VRReloadHints) ---------------------------------------
+	// A soft pulsing ring at the next step of a manual reload: the ammo pouch
+	// while the clip is out, the gun's magazine well while a clip is in the off
+	// hand, the slide while it is owed a pull. "Until learned": a weapon stops
+	// showing them after five clean reloads in a row (no clip dropped), kept in
+	// VRReloadLearnedA/B as one bit per weapon. The button reload shows none.
+	bool Learned(int nW)
+	{
+		if (nW < 0 || nW >= 36) return false;
+		const int nBits = (int)GetConsoleFloat(nW < 18 ? "VRReloadLearnedA" : "VRReloadLearnedB", 0.0f);
+		return ((nBits >> (nW % 18)) & 1) != 0;
+	}
+
+	void NoteReload(int nW, bool bClean)
+	{
+		if (!s_bInARowInit) { for (int i = 0; i < 256; ++i) s_nInARow[i] = 0; s_bInARowInit = true; }
+		if (nW < 0 || nW >= 256) return;
+		if (!bClean) { s_nInARow[nW] = 0; return; }
+		if (++s_nInARow[nW] < 5 || nW >= 36 || Learned(nW)) return;
+		char* pKey = (char*)(nW < 18 ? "VRReloadLearnedA" : "VRReloadLearnedB");
+		const int nBits = (int)GetConsoleFloat(pKey, 0.0f) | (1 << (nW % 18));
+		WriteConsoleInt(pKey, nBits);
+		VRLog::Msg("VRReloadHints: the %s is learned (five clean reloads in a row) - no more hints for it", WeaponName(nW));
+	}
+
+	void HintRing(const LTVector& vC, const LTVector& vR, const LTVector& vU, float fMetres, const float* pRGB)
+	{
+		const float fA = 0.55f + 0.30f * (float)sin(s_tNow * 6.0);
+		const float r = fMetres * kWorldPerMetre;
+		VRPrims_SetSector(vC, vR, vU, r * 0.80f, r, 0.0f, 360.0f, pRGB, fA);
+	}
+
+	void UpdateHints(const VRSharedState& s, CWeaponModel* pWM, CPlayerStats* pStats, bool bOn)
+	{
+		if (!bOn || s_nHints <= 0 || !ManualReloadFor(pWM) || !s.Hands[1].nActive) return;
+		const int nW = pWM->GetWeaponId();
+		if (s_nHints == 1 && Learned(nW)) return;
+		LTVector vEye, vR, vU, vF;
+		if (!CameraFrame(vEye, vR, vU, vF)) return;
+		static const float kBrass[3] = { 229.0f / 255.0f, 192.0f / 255.0f, 81.0f / 255.0f };
+		static const float kPale[3] = { 0.92f, 0.90f, 0.82f };
+		const VRHandState& g = s.Hands[1];
+		float f[3]; HandForward(g, f);
+		float dPalm[3]; VRShared::GunPalmShift(dPalm);
+		const float gp[3] = { g.fPosX + dPalm[0], g.fPosY + dPalm[1], g.fPosZ + dPalm[2] };
+		const int nRounds = (pStats && pWM->GetAmmoId() != WMGR_INVALID_ID)
+			? pStats->GetAmmoCount((uint8)pWM->GetAmmoId()) : 0;
+		float p[3];
+		if (s_bRack && s_bNeedRack && !s_bRacking && nW == s_nRackWeapon)
+		{
+			// the slide: along the top of the gun
+			for (int a = 0; a < 3; ++a) p[a] = gp[a] + f[a] * 0.10f;
+			p[1] += 0.03f;
+			HintRing(TrackToWorld(s, p, vEye, vR, vU, vF), vR, vU, 0.035f, kPale);
+		}
+		else if (pWM->GetAmmoInClip() <= 0 && nRounds > 0)
+		{
+			if (s_bClipInHand)
+			{
+				// the magazine well, under the gun just ahead of the hand
+				const bool bLong = CategoryOf(nW) == CAT_LONG;
+				for (int a = 0; a < 3; ++a) p[a] = gp[a] + f[a] * (bLong ? 0.12f : 0.03f);
+				p[1] -= 0.04f;
+				HintRing(TrackToWorld(s, p, vEye, vR, vU, vF), vR, vU, 0.045f, kBrass);
+			}
+			else
+			{
+				SlotPoint(SLOT_POUCH, p);
+				HintRing(TrackToWorld(s, p, vEye, vR, vU, vF), vR, vU, 0.07f, kBrass);
+			}
+		}
+	}
+
+	// --- dropped magazines (VRMagazines) -----------------------------------
+	// The gun's own magazine (VRMagModels), or for a gun without one the same
+	// dark box as the clip in the hand: out of the gun when the reload button ejects
+	// it or a clip is fired empty, out of the off hand when it lets go of one
+	// (so a clip can be thrown). It falls under gravity, comes to rest lying on
+	// its side on whatever it lands on, and goes after 30 s; the newest 8 stay.
+	// A picture only: nothing in the game knows it is there.
+	bool DropMag(const VRSharedState& s, int nHand, bool bLong, bool bRounds, const float* pAt, const float* pVel, int nWeapon)
+	{
+		if (GetConsoleFloat("VRMagazines", 1.0f) <= 0.0f) return false;
+		LTVector vEye, vR, vU, vF;
+		if (!CameraFrame(vEye, vR, vU, vF)) return false;
+		Mag& m = s_Mag[s_nMagNext];
+		s_nMagNext = (s_nMagNext + 1) % kMags;
+		m.p = TrackToWorld(s, pAt, vEye, vR, vU, vF);
+		m.v = TrackDirToWorld(pVel, vR, vU, vF) * kWorldPerMetre;
+		float cr[3], cu[3], cf[3];
+		HandAxes(s.Hands[nHand], cr, cu, cf);
+		m.ax[0] = TrackDirToWorld(cr, vR, vU, vF);
+		m.ax[1] = TrackDirToWorld(cu, vR, vU, vF);
+		m.ax[2] = TrackDirToWorld(cf, vR, vU, vF);
+		m.h[0] = (bLong ? 0.016f : 0.012f) * kWorldPerMetre;
+		m.h[1] = (bLong ? 0.090f : 0.058f) * kWorldPerMetre;
+		m.h[2] = (bLong ? 0.032f : 0.016f) * kWorldPerMetre;
+		m.bRest = false;
+		m.bLive = true;
+		m.bRounds = bRounds;
+		m.tBorn = s_tNow;
+		m.nWeapon = nWeapon;
+		// The gun's own magazine lies as thick as it is.
+		const float fThin = VRMagModels::Thin(nWeapon);
+		if (fThin > 0.0f) m.h[0] = fThin;
+		return true;
+	}
+
+	// Out of the gun: from the bottom of the grip (a pistol) or the well ahead
+	// of the hand (a long gun), with the gun hand's motion and a push down.
+	void DropFromGun(CWeaponModel* pWM, bool bRounds)
+	{
+		const VRSharedState& s = VRShared::State();
+		const VRHandState& g = s.Hands[1];
+		if (!g.nActive || !pWM) return;
+		const bool bLong = CategoryOf(pWM->GetWeaponId()) == CAT_LONG;
+		float cr[3], cu[3], cf[3];
+		HandAxes(g, cr, cu, cf);
+		float dPalm[3]; VRShared::GunPalmShift(dPalm);
+		float p[3], v[3];
+		for (int a = 0; a < 3; ++a)
+		{
+			p[a] = (&g.fPosX)[a] + dPalm[a] + cf[a] * (bLong ? 0.12f : 0.0f) - cu[a] * 0.07f;
+			v[a] = s_h[1].v[a] - cu[a] * 0.8f;
+		}
+		// The gun's own magazine falls from where it was drawn.
+		LTVector vMid;
+		if (DropMag(s, 1, bLong, bRounds, p, v, pWM->GetWeaponId()) && VRMagModels::GunMid(pWM->GetWeaponId(), vMid))
+			s_Mag[(s_nMagNext + kMags - 1) % kMags].p = vMid;
+	}
+
+	void UpdateMags()
+	{
+		float dt = (float)(s_tNow - s_tMagLast);
+		s_tMagLast = s_tNow;
+		if (dt < 0.0f || dt > 0.1f) dt = 0.0f;
+		static const float kBody[3] = { 0.20f, 0.20f, 0.23f }, kBrass[3] = { 0.72f, 0.56f, 0.24f };
+		for (int i = 0; i < kMags; ++i)
+		{
+			Mag& m = s_Mag[i];
+			if (!m.bLive) continue;
+			const float fAge = (float)(s_tNow - m.tBorn);
+			if (fAge > 30.0f || fAge < 0.0f || (!m.bRest && fAge > 6.0f)) { m.bLive = false; VRMagModels::Hide(i); continue; }
+			if (!m.bRest && dt > 0.0f)
+			{
+				m.v.y -= 9.8f * kWorldPerMetre * dt;
+				const LTVector vTo = m.p + m.v * dt;
+				ClientIntersectQuery q;
+				ClientIntersectInfo ii;
+				q.m_Flags = IGNORE_NONSOLID | INTERSECT_HPOLY;
+				q.m_From = m.p;
+				q.m_To = vTo;
+				if (g_pLTClient->IntersectSegment(&q, &ii))
+				{
+					// at rest on its side: the thin axis along the surface's normal,
+					// its length laid along the surface the way it was heading
+					LTVector n = ii.m_Plane.m_Normal;
+					LTVector u = m.ax[1] - n * m.ax[1].Dot(n);
+					if (u.Mag() < 0.1f) u = m.ax[2] - n * m.ax[2].Dot(n);
+					if (u.Mag() < 0.001f) u = LTVector(1.0f, 0.0f, 0.0f);
+					u.Norm();
+					m.ax[0] = n;
+					m.ax[1] = u;
+					m.ax[2] = n.Cross(u);
+					m.ax[2].Norm();
+					m.p = ii.m_Point + n * m.h[0];
+					m.v.Init(0.0f, 0.0f, 0.0f);
+					m.bRest = true;
+				}
+				else
+					m.p = vTo;
+			}
+			// shrinks away over its last second
+			const float k = (30.0f - fAge < 1.0f) ? (30.0f - fAge) : 1.0f;
+			if (VRMagModels::Show(i, m.nWeapon, m.p, m.ax, k)) continue;
+			LTVector vW[8];
+			for (int c = 0; c < 8; ++c)
+			{
+				const float sx = (c & 1) ? 1.0f : -1.0f, sy = (c & 2) ? 1.0f : -1.0f, sz = (c & 4) ? 1.0f : -1.0f;
+				vW[c] = m.p + m.ax[0] * (sx * m.h[0] * k) + m.ax[1] * (sy * m.h[1] * k) + m.ax[2] * (sz * m.h[2] * k);
+			}
+			VRPrims_SetSolidBox(vW, kBody, m.bRounds ? kBrass : kBody);
+		}
+	}
+
+	// --- climbing ladders by hand (VRClimbByHand) --------------------------
+	// On a ladder (the body in a ladder volume, or the hand reaching into
+	// one), a grip closing holds the ladder: from then the body moves against
+	// the hand 1:1 - pull the hand down and you go up, push it up and you go
+	// down, hold it still and you hang there. The newest hand to grip leads;
+	// letting go with it hands over to the other if that one still holds. The
+	// game's own ladder speed is the limit (the move code applies it), and the
+	// stick climbs as it always did.
+	bool PointInLadder(const LTVector& vWorld)
+	{
+		HLOCALOBJ objList[6];
+		LTVector v = vWorld;
+		const uint32 n = g_pLTClient->GetPointContainers(&v, objList, 6);
+		for (uint32 i = 0; i < n; ++i)
+		{
+			uint16 code;
+			if (g_pLTClient->GetContainerCode(objList[i], &code) && (ContainerCode)code == CC_LADDER) return true;
+		}
+		return false;
+	}
+
+	bool HandOnLadder(const VRSharedState& s, int h)
+	{
+		if (s_bOnLadder) return true;
+		const float p[3] = { s.Hands[h].fPosX, s.Hands[h].fPosY, s.Hands[h].fPosZ };
+		LTVector w;
+		return RoomToWorld(p, w) && PointInLadder(w);
+	}
+
+	void UpdateClimb(const VRSharedState& s, bool* bDown, bool bOn)
+	{
+		s_bClimbing = false;
+		s_fClimbVy = 0.0f;
+		if (!bOn || GetConsoleFloat("VRClimbByHand", 1.0f) <= 0.0f)
+		{
+			s_bClimbHold[0] = s_bClimbHold[1] = false;
+			s_nClimbLead = -1;
+			return;
+		}
+		for (int h = 0; h < 2; ++h)
+		{
+			const VRHandState& hs = s.Hands[h];
+			const bool bGrip = hs.nActive && ((hs.nButtons & VRBTN_GRIP) != 0 || hs.fGrip > 0.5f);
+			if (s_bClimbHold[h] && (!bGrip || !HandOnLadder(s, h)))
+			{
+				s_bClimbHold[h] = false;
+				VRLog::Msg("VRClimb: the %s hand let go of the ladder", h ? "gun" : "off");
+				if (s_nClimbLead == h) s_nClimbLead = s_bClimbHold[1 - h] ? 1 - h : -1;
+			}
+			if (bDown[h] && !s_h[h].bTaken && hs.nActive && HandOnLadder(s, h))
+			{
+				s_bClimbHold[h] = true;
+				s_nClimbLead = h;
+				s_h[h].bTaken = true;
+				bDown[h] = false;		// the grip is the ladder's, not a holster's
+				Buzz(h, 0.3f, 20.0f);
+				VRLog::Msg("VRClimb: the %s hand took hold of the ladder (body %s the ladder)", h ? "gun" : "off",
+					s_bOnLadder ? "on" : "reaching for");
+			}
+		}
+		if (s_nClimbLead >= 0)
+		{
+			s_bClimbing = true;
+			s_fClimbVy = -s_h[s_nClimbLead].v[1] * kWorldPerMetre;
+		}
+	}
+
+	// --- swimming with the arms (VRSwimByArms) ------------------------------
+	// In water, a hand stroking with its grip closed (the off hand; the gun
+	// hand too when it is empty, the fists out) pushes the body the other way,
+	// harder the faster it moves, from 0.6 m/s. The game's own swimming speed
+	// is the limit, and the stick swims as it always did.
+	void UpdateSwim(const VRSharedState& s, CWeaponModel* pWM, bool bOn)
+	{
+		float dt = (float)(s_tNow - s_tSwimLast);
+		s_tSwimLast = s_tNow;
+		if (dt < 0.0f || dt > 0.1f) dt = 0.0f;
+		if (!bOn || !s_bInWater || dt <= 0.0f || GetConsoleFloat("VRSwimByArms", 1.0f) <= 0.0f) return;
+		AMMO* pA = pWM ? pWM->GetAmmo() : LTNULL;
+		const bool bEmptyHanded = pA && pA->eInstDamageType == DT_MELEE;
+		const float fGain = GetConsoleFloat("VRSwimGain", 3.0f);
+		static int s_nSaid = 0;
+		for (int h = 0; h < 2; ++h)
+		{
+			if (h == 1 && !bEmptyHanded) continue;
+			const VRHandState& hs = s.Hands[h];
+			const bool bGrip = hs.nActive && ((hs.nButtons & VRBTN_GRIP) != 0 || hs.fGrip > 0.5f);
+			if (!bGrip || s_h[h].fSpeed < 0.6f || s_h[h].nCount < 2) continue;
+			float d[3];
+			for (int a = 0; a < 3; ++a) d[a] = -s_h[h].v[a] * fGain * dt;
+			s_vSwimAdd += RoomDirToWorld(d) * kWorldPerMetre;
+			s_bSwimPush = true;
+			if ((s_nSaid++ % 60) == 0)
+				VRLog::Msg("VRSwim: the %s hand strokes at %.1f m/s", h ? "gun" : "off", s_h[h].fSpeed);
+		}
+	}
+
+	// --- doors, switches and consoles by hand (VRUseByHand) ----------------
+	// A hand that meets something the game lets you use - a door, a switch, a
+	// keypad, a console, a body to search: whatever the use button works on -
+	// moving into it at 0.3 m/s or more uses it, as the button would; so does a
+	// grip closing with the hand on it. The press goes to the server from just
+	// in front of the hand, along its motion, and the server casts its own ray
+	// as it does for the button, so nothing out of reach is used. One use per
+	// thing per 1.5 s, and only the hand's own motion counts (a door swinging
+	// open into a still hand does not shut again). Live characters are left
+	// to the swing and the button. The off hand always; the gun hand when it is
+	// empty (the fists out). The use button stays.
+	void UpdateUseByHand(const VRSharedState& s, CGameClientShell* pShell, CWeaponModel* pWM, const bool* bDown, bool bOn)
+	{
+		if (!bOn || !pShell || GetConsoleFloat("VRUseByHand", 1.0f) <= 0.0f) return;
+		if (pShell->GetMoveMgr()->IsZipCordOn()) return;
+		LTVector vEye, vR, vU, vF;
+		if (!CameraFrame(vEye, vR, vU, vF)) return;
+		AMMO* pA = pWM->GetAmmo();
+		const bool bEmpty = pA && pA->eInstDamageType == DT_MELEE;
+		static HOBJECT s_hLast = LTNULL;
+		static double s_tLast = -10.0;
+		HOBJECT hFilter[] = { g_pLTClient->GetClientObject(), pShell->GetMoveMgr()->GetObject(), LTNULL };
+		for (int h = 0; h < 2; ++h)
+		{
+			if (h == 1 && !bEmpty) continue;
+			HandTrack& t = s_h[h];
+			const VRHandState& hs = s.Hands[h];
+			if (!t.bWorldValid || !hs.nActive || t.bTaken) continue;
+			LTVector vDir;
+			const char* pHow;
+			if (bDown[h])
+			{
+				float f[3]; HandForward(hs, f);
+				vDir = TrackDirToWorld(f, vR, vU, vF);
+				pHow = "a grip";
+			}
+			else if (t.fSpeed >= 0.3f && t.nCount >= 2)
+			{
+				vDir = TrackDirToWorld(t.v, vR, vU, vF);
+				pHow = "a push";
+			}
+			else
+				continue;
+			if (vDir.Mag() < 0.001f) continue;
+			vDir.Norm();
+			ClientIntersectQuery q;
+			ClientIntersectInfo ii;
+			q.m_Flags = INTERSECT_OBJECTS | INTERSECT_HPOLY | IGNORE_NONSOLID;
+			q.m_From = t.vWorldNow - vDir * (0.10f * kWorldPerMetre);
+			q.m_To = t.vWorldNow + vDir * ((bDown[h] ? 0.08f : 0.04f) * kWorldPerMetre);
+			q.m_FilterFn = ObjListFilterFn;
+			q.m_pUserData = hFilter;
+			if (!g_pLTClient->IntersectSegment(&q, &ii) || !ii.m_hObject || IsMainWorld(ii.m_hObject)) continue;
+			uint32 dwUser = 0;
+			g_pLTClient->GetObjectUserFlags(ii.m_hObject, &dwUser);
+			if (!(dwUser & USRFLG_CAN_ACTIVATE)) continue;
+			if (g_pGameClientShell->GetSFXMgr()->GetCharacterFX(ii.m_hObject)) continue;	// a live character
+			if (ii.m_hObject == s_hLast && s_tNow - s_tLast < 1.5) continue;
+			s_hLast = ii.m_hObject;
+			s_tLast = s_tNow;
+			LTVector vPos = ii.m_Point - vDir * (0.10f * kWorldPerMetre);
+			HMESSAGEWRITE hMessage = g_pLTClient->StartMessage(MID_PLAYER_ACTIVATE);
+			g_pLTClient->WriteToMessageVector(hMessage, &vPos);
+			g_pLTClient->WriteToMessageVector(hMessage, &vDir);
+			g_pLTClient->WriteToMessageByte(hMessage, LTFALSE);
+			g_pLTClient->EndMessage(hMessage);
+			if (bDown[h]) t.bTaken = true;
+			Buzz(h, 0.35f, 25.0f);
+			LTVector vO; g_pLTClient->GetObjectPos(ii.m_hObject, &vO);
+			VRLog::Msg("VRUseByHand: the %s hand used the object at (%.0f %.0f %.0f) with %s (%.1f m/s)",
+				h ? "gun" : "off", vO.x, vO.y, vO.z, pHow, t.fSpeed);
+			return;
+		}
+	}
+
+	// The palm of a hand in the WORLD, now.
+	bool PalmWorld(const VRSharedState& s, int h, LTVector& vOut)
+	{
+		const VRHandState& hs = s.Hands[h];
+		if (!hs.nActive) return false;
+		float d[3]; VRShared::PalmShift(h, d);
+		const float p[3] = { hs.fPosX + d[0], hs.fPosY + d[1], hs.fPosZ + d[2] };
+		return RoomToWorld(p, vOut);
+	}
+
+	// A hand free for grabbing: the off hand with nothing in it, the gun hand
+	// when the fists are out.
+	bool HandFree(int h, CWeaponModel* pWM)
+	{
+		if (s_h[h].bTaken) return false;
+		if (h == 0) return !s_bClipInHand && !s_bRacking && !s_bTwoHandOn;
+		AMMO* pA = pWM ? pWM->GetAmmo() : LTNULL;
+		return pA && pA->eInstDamageType == DT_MELEE;
+	}
+
+	// --- grab from a distance (VRGrabFar) -----------------------------------
+	// Point a free hand at a pickup up to 4 m away, in the clear, and a ring
+	// marks it; close the grip and pull the hand back toward you (15 cm, inside
+	// a second) and it flies to the palm and is picked up, exactly as walking
+	// over it would pick it up. The server checks the reach and the sight.
+	void UpdateGrabFar(const VRSharedState& s, CWeaponModel* pWM, bool* bDown, bool bOn)
+	{
+		CSFXMgr* pSFX = g_pGameClientShell ? g_pGameClientShell->GetSFXMgr() : LTNULL;
+		if (!pSFX) return;
+		// on its way: to the palm in a quarter second, then the server is asked
+		if (s_hFarFlying)
+		{
+			if (!pSFX->FindSpecialFX(SFX_PICKUPITEM_ID, s_hFarFlying))
+			{
+				VRLog::Msg("VRGrabFar: picked up (%.2f s after the pull)", s_tNow - s_tFarFly);
+				s_hFarFlying = LTNULL;
+				return;
+			}
+			const float t = (float)(s_tNow - s_tFarFly);
+			LTVector vPalm;
+			if (t < 0.25f && s_nFarHand >= 0 && PalmWorld(s, s_nFarHand, vPalm))
+			{
+				const float k = t / 0.25f;
+				LTVector v = s_vFarFrom + (vPalm - s_vFarFrom) * (k * k);
+				g_pLTClient->SetObjectPos(s_hFarFlying, &v);
+			}
+			else if (!s_bFarSent)
+			{
+				s_bFarSent = true;
+				HMESSAGEWRITE hMsg = g_pLTClient->StartMessage(MID_PLAYER_CLIENTMSG);
+				g_pLTClient->WriteToMessageByte(hMsg, CP_VRPULL);
+				g_pLTClient->WriteToMessageObject(hMsg, s_hFarFlying);
+				g_pLTClient->EndMessage(hMsg);
+				if (s_nFarHand >= 0) Buzz(s_nFarHand, 0.6f, 40.0f);
+			}
+			else if (t > 0.9f)
+			{
+				// still there: the game said no (a full pocket, out of reach)
+				g_pLTClient->SetObjectPos(s_hFarFlying, &s_vFarFrom);
+				VRLog::Msg("VRGrabFar: not picked up - the game kept it (nothing more of it can be carried?); it goes back");
+				s_hFarFlying = LTNULL;
+			}
+			return;
+		}
+		if (!bOn || GetConsoleFloat("VRGrabFar", 1.0f) <= 0.0f)
+		{
+			s_hFarTarget = LTNULL;
+			s_bFarArmed = false;
+			return;
+		}
+		// the grip closed on one: pull back to bring it
+		if (s_bFarArmed)
+		{
+			const VRHandState& hs = s.Hands[s_nFarHand];
+			const bool bGrip = hs.nActive && ((hs.nButtons & VRBTN_GRIP) != 0 || hs.fGrip > 0.5f);
+			if (!bGrip || s_tNow - s_tFarArm > 1.0 || !pSFX->FindSpecialFX(SFX_PICKUPITEM_ID, s_hFarTarget))
+			{
+				s_bFarArmed = false;
+				s_hFarTarget = LTNULL;
+				return;
+			}
+			const float hp[3] = { hs.fPosX, hs.fPosY, hs.fPosZ };
+			const float he[3] = { s.fHeadPosX, s.fHeadPosY, s.fHeadPosZ };
+			const float fReach = Dist3(hp, he);
+			if (s_fFarArmReach - fReach >= GetConsoleFloat("VRGrabFarPull", 0.15f))
+			{
+				s_bFarArmed = false;
+				s_hFarFlying = s_hFarTarget;
+				s_hFarTarget = LTNULL;
+				g_pLTClient->GetObjectPos(s_hFarFlying, &s_vFarFrom);
+				s_tFarFly = s_tNow;
+				s_bFarSent = false;
+				VRLog::Msg("VRGrabFar: the %s hand pulled - it comes to the palm", s_nFarHand ? "gun" : "off");
+			}
+			return;
+		}
+		// which pickup a free hand points at
+		s_hFarTarget = LTNULL;
+		CSpecialFXList* pList = pSFX->GetFXList(SFX_PICKUPITEM_ID);
+		if (!pList) return;
+		LTVector vEye, vR, vU, vF;
+		if (!CameraFrame(vEye, vR, vU, vF)) return;
+		for (int h = 0; h < 2 && !s_hFarTarget; ++h)
+		{
+			if (!HandFree(h, pWM)) continue;
+			LTVector vPalm;
+			if (!PalmWorld(s, h, vPalm)) continue;
+			float f[3]; HandForward(s.Hands[h], f);
+			LTVector vDir = TrackDirToWorld(f, vR, vU, vF);
+			vDir.Norm();
+			float fBest = 1e9f;
+			HOBJECT hBest = LTNULL;
+			for (int i = 0; i < pList->GetSize(); ++i)
+			{
+				CSpecialFX* pF = (*pList)[i];
+				HOBJECT hObj = pF ? pF->GetServerObj() : LTNULL;
+				if (!hObj) continue;
+				uint32 dwFlags = g_pLTClient->GetObjectFlags(hObj);
+				if (!(dwFlags & FLAG_VISIBLE)) continue;
+				LTVector vIt; g_pLTClient->GetObjectPos(hObj, &vIt);
+				LTVector d = vIt - vPalm;
+				const float fDist = d.Mag();
+				if (fDist < 0.4f * kWorldPerMetre || fDist > 4.0f * kWorldPerMetre) continue;
+				const float fCos = d.Dot(vDir) / fDist;
+				// within 8 degrees, or 25 cm of the line for a near one
+				const float fOff = fDist * (float)sqrt(fCos < 1.0f ? 1.0f - fCos * fCos : 0.0f);
+				if (fCos < 0.0f || (fCos < 0.990f && fOff > 0.25f * kWorldPerMetre)) continue;
+				const float fScore = fOff + fDist * 0.05f;
+				if (fScore >= fBest) continue;
+				ClientIntersectQuery q;
+				ClientIntersectInfo ii;
+				q.m_Flags = INTERSECT_HPOLY | IGNORE_NONSOLID;
+				q.m_From = vPalm;
+				q.m_To = vIt;
+				if (g_pLTClient->IntersectSegment(&q, &ii) && (ii.m_Point - vIt).Mag() > 20.0f) continue;
+				fBest = fScore;
+				hBest = hObj;
+			}
+			if (!hBest) continue;
+			s_hFarTarget = hBest;
+			s_nFarHand = h;
+			LTVector vIt; g_pLTClient->GetObjectPos(hBest, &vIt);
+			static const float kWhite[3] = { 0.95f, 0.95f, 0.90f };
+			HintRing(vIt, vR, vU, 0.12f, kWhite);
+			if (bDown[h])
+			{
+				s_bFarArmed = true;
+				s_tFarArm = s_tNow;
+				const float hp[3] = { s.Hands[h].fPosX, s.Hands[h].fPosY, s.Hands[h].fPosZ };
+				const float he[3] = { s.fHeadPosX, s.fHeadPosY, s.fHeadPosZ };
+				s_fFarArmReach = Dist3(hp, he);
+				s_h[h].bTaken = true;
+				bDown[h] = false;
+				Buzz(h, 0.3f, 20.0f);
+			}
+		}
+	}
+
+	// --- catch a grenade (VRCatchGrenade) -----------------------------------
+	// A free hand's grip closing within 30 cm of a grenade - in the air or on
+	// the floor, an enemy's or a lipstick bomb - catches it. Its fuse keeps
+	// running. Let go and it flies from the hand at the hand's speed (doubled,
+	// VRThrowBackBoost, since a controller has no weight to throw) plus your
+	// run, and it is your grenade now. The server checks the reach.
+	void UpdateCatch(const VRSharedState& s, CWeaponModel* pWM, bool* bDown, bool bOn)
+	{
+		CSFXMgr* pSFX = g_pGameClientShell ? g_pGameClientShell->GetSFXMgr() : LTNULL;
+		if (!pSFX) return;
+		if (s_hHeldGrenade)
+		{
+			if (!pSFX->FindSpecialFX(SFX_PROJECTILE_ID, s_hHeldGrenade))
+			{
+				VRLog::Msg("VRCatch: the grenade in the hand is gone (it went off)");
+				s_hHeldGrenade = LTNULL;
+				return;
+			}
+			const VRHandState& hs = s.Hands[s_nHeldHand];
+			const bool bGrip = hs.nActive && ((hs.nButtons & VRBTN_GRIP) != 0 || hs.fGrip > 0.5f);
+			LTVector vPalm;
+			if (!PalmWorld(s, s_nHeldHand, vPalm)) return;
+			if (bGrip && bOn)
+			{
+				g_pLTClient->SetObjectPos(s_hHeldGrenade, &vPalm);
+				return;
+			}
+			LTVector vEye, vR, vU, vF;
+			LTVector vVel(0.0f, 0.0f, 0.0f);
+			if (CameraFrame(vEye, vR, vU, vF))
+				vVel = TrackDirToWorld(s_h[s_nHeldHand].v, vR, vU, vF) * (kWorldPerMetre * GetConsoleFloat("VRThrowBackBoost", 2.0f));
+			if (GetConsoleFloat("VRThrowCarryRun", 1.0f) > 0.0f && g_pGameClientShell->GetMoveMgr())
+				vVel += g_pGameClientShell->GetMoveMgr()->GetVelocity();
+			HMESSAGEWRITE hMsg = g_pLTClient->StartMessage(MID_PLAYER_CLIENTMSG);
+			g_pLTClient->WriteToMessageByte(hMsg, CP_VRTHROWBACK);
+			g_pLTClient->WriteToMessageObject(hMsg, s_hHeldGrenade);
+			g_pLTClient->WriteToMessageVector(hMsg, &vPalm);
+			g_pLTClient->WriteToMessageVector(hMsg, &vVel);
+			g_pLTClient->EndMessage(hMsg);
+			Buzz(s_nHeldHand, 0.5f, 30.0f);
+			VRLog::Msg("VRCatch: thrown back at %.0f units/s (the hand %.1f m/s)", vVel.Mag(), s_h[s_nHeldHand].fSpeed);
+			s_hHeldGrenade = LTNULL;
+			return;
+		}
+		if (!bOn || GetConsoleFloat("VRCatchGrenade", 1.0f) <= 0.0f || !(bDown[0] || bDown[1])) return;
+		CSpecialFXList* pList = pSFX->GetFXList(SFX_PROJECTILE_ID);
+		if (!pList || !g_pWeaponMgr) return;
+		for (int h = 0; h < 2; ++h)
+		{
+			if (!bDown[h] || !HandFree(h, pWM)) continue;
+			LTVector vPalm;
+			if (!PalmWorld(s, h, vPalm)) continue;
+			for (int i = 0; i < pList->GetSize(); ++i)
+			{
+				CProjectileFX* pF = (CProjectileFX*)(*pList)[i];
+				HOBJECT hObj = pF ? pF->GetServerObj() : LTNULL;
+				if (!hObj) continue;
+				AMMO* pA = g_pWeaponMgr->GetAmmo(pF->VRAmmoId());
+				const char* pClass = (pA && pA->pProjectileFX) ? pA->pProjectileFX->szClass : "";
+				if (!strstr(pClass, "Grenade") && !strstr(pClass, "Lipstick")) continue;
+				LTVector vIt; g_pLTClient->GetObjectPos(hObj, &vIt);
+				if ((vIt - vPalm).Mag() > 0.30f * kWorldPerMetre) continue;
+				HMESSAGEWRITE hMsg = g_pLTClient->StartMessage(MID_PLAYER_CLIENTMSG);
+				g_pLTClient->WriteToMessageByte(hMsg, CP_VRCATCH);
+				g_pLTClient->WriteToMessageObject(hMsg, hObj);
+				g_pLTClient->EndMessage(hMsg);
+				s_hHeldGrenade = hObj;
+				s_nHeldHand = h;
+				s_h[h].bTaken = true;
+				bDown[h] = false;
+				Buzz(h, 0.8f, 50.0f);
+				VRLog::Msg("VRCatch: the %s hand caught a %s (%s) %.2f m from the palm", h ? "gun" : "off",
+					pA ? pA->szName : "?", pClass, (vIt - vPalm).Mag() / kWorldPerMetre);
+				return;
+			}
+		}
 	}
 
 	// --- the ammo on the gun -------------------------------------------------
@@ -714,16 +1560,11 @@ namespace
 		LTVector vEye, vR, vU, vF;
 		if (!CameraFrame(vEye, vR, vU, vF)) return;
 		int nW = 0, nH = 0;
-		// ON THE GUN HAND'S CUFF, when her hands are drawn (VRHands.h); beside the gun otherwise.
-		const bool bCuff = VRHands_CuffReady();
-		HSURFACE hSurf = pStats->VRGunAmmoSurface(&nW, &nH, bCuff);
+		// With her hands drawn the ammo is on the gun hand's cuff, always (UpdateWrist); this
+		// plate beside the gun is for when they are not.
+		if (VRHands_CuffReady()) return;
+		HSURFACE hSurf = pStats->VRGunAmmoSurface(&nW, &nH, false);
 		if (!hSurf || nW <= 0 || nH <= 0) return;
-		if (bCuff)
-		{
-			static const float kBlack[3] = { 0.0f, 0.0f, 0.0f }, kRed[3] = { 150.0f / 255.0f, 20.0f / 255.0f, 15.0f / 255.0f };
-			VRHands_CuffScreen(1, hSurf, nW, nH, (pWM->GetAmmoInClip() <= 0) ? kRed : kBlack);
-			return;
-		}
 		float cr[3], cu[3], cf[3];
 		HandAxes(g, cr, cu, cf);
 		// Toward the face: the gun hand's inner side (-right for the right hand).
@@ -1076,12 +1917,39 @@ namespace
 		LTVector vEye, vR, vU, vF;
 		if (!CameraFrame(vEye, vR, vU, vF)) return;
 		int nW = 0, nH = 0;
-		// ON THE OFF HAND'S CUFF, when her hands are drawn (VRHands.h): health and armor, and the
-		// ammo too unless the gun hand's cuff shows it. On the back of the wrist otherwise.
-		const bool bCuff = VRHands_CuffReady();
-		HSURFACE hSurf = pStats->VRWristSurface(&nW, &nH, !(bCuff && s_bGunAmmo), bCuff);
+		// ON HER GLOVES' CUFFS, when her hands are drawn (VRHands.h), the house wrist HUD: the off
+		// hand's cuff health (the ring and the big number) and armor (the small one); the gun
+		// hand's cuff the clip (ring and big) and what is left (small). The Leftorium swaps
+		// the hands, and these go with them. With no hands drawn, one panel on the back of the
+		// off wrist with all three.
+		if (VRHands_CuffReady())
+		{
+			static const float kBlack[3] = { 0.0f, 0.0f, 0.0f }, kRed[3] = { 150.0f / 255.0f, 20.0f / 255.0f, 15.0f / 255.0f };
+			// THE GAME'S OWN HUD COLOURS (house rule: every wrist takes its colours from the
+			// game's HUD art, as Quake's and Tron's do). Read from StatBar\Art in the game's
+			// data: Bar_Health.pcx is red (214,41,24) on a brown empty (74,49,41); ammo_full.pcx
+			// is brass (229,192,81) and ammo_empty.pcx its dark brass (100,79,16).
+			// Under a quarter: health pulses in the bar's brightest red (255,0,0), twice a
+			// second, since it is red already; ammo turns that red.
+			static const float kHealth[3] = { 214.0f / 255.0f, 41.0f / 255.0f, 24.0f / 255.0f };
+			static const float kHealthDim[3] = { 74.0f / 255.0f, 49.0f / 255.0f, 41.0f / 255.0f };
+			static const float kAmmo[3] = { 229.0f / 255.0f, 192.0f / 255.0f, 81.0f / 255.0f };
+			static const float kAmmoDim[3] = { 100.0f / 255.0f, 79.0f / 255.0f, 16.0f / 255.0f };
+			static const float kLow[3] = { 1.0f, 0.0f, 0.0f };
+			const bool bPulseOn = ((GetTickCount() / 250) & 1) == 0;
+			for (int nRole = 0; nRole < 2; ++nRole)
+			{
+				int nBar = -1; bool bEmpty = false;
+				HSURFACE hFace = pStats->VRCuffSurface(nRole, &nW, &nH, &nBar, &bEmpty);
+				if (!hFace || nW <= 0 || nH <= 0) continue;		// fists and the like: the plain cuff
+				const bool bLow = nBar >= 0 && nBar < 250;
+				const float* pRing = nRole ? (bLow ? kLow : kAmmo) : (bLow && bPulseOn ? kLow : kHealth);
+				VRHands_CuffScreen(nRole, hFace, nW, nH, bEmpty ? kRed : kBlack, nBar, pRing, nRole ? kAmmoDim : kHealthDim);
+			}
+			return;
+		}
+		HSURFACE hSurf = pStats->VRWristSurface(&nW, &nH, true, false);
 		if (!hSurf || nW <= 0 || nH <= 0) return;
-		if (bCuff) { static const float kBlack[3] = { 0.0f, 0.0f, 0.0f }; VRHands_CuffScreen(0, hSurf, nW, nH, kBlack); return; }
 
 		float cr[3], cu[3], cf[3];
 		HandAxes(h, cr, cu, cf);
@@ -1147,6 +2015,56 @@ namespace
 		}
 		VRPrims_SetSurfaceQuad(hSurf, vW, fAlpha);
 	}
+
+	// ---- DAMAGE FROM THE SIDE ------------------------------------------
+	// Up to three recent hits, each a WORLD direction toward the attacker. Drawn
+	// on a ring 30 cm in front of the eyes, square to the HEAD, so a hit from
+	// the left sits on the ring's left wherever the player looks. Comes in at
+	// once, fades out over 1.2 s.
+	struct Hit { LTVector vFrom; double tAt; float fK; bool bArmour; };
+	Hit s_Hits[3];
+	int s_nHits = 0;
+	const double kHitLife = 1.2;
+
+	void UpdateHitArcs(const VRSharedState& s)
+	{
+		if (!s_nHits) return;
+		LTVector vEye, vR, vU, vF;
+		if (!CameraFrame(vEye, vR, vU, vF)) return;
+		const float x = s.fHeadQuatX, y = s.fHeadQuatY, z = s.fHeadQuatZ, w = s.fHeadQuatW;
+		// the head's own axes in tracking space (OpenXR: -Z ahead, +Y up, +X right)
+		const float tf[3] = { -2.0f * (x * z + w * y), 2.0f * (w * x - y * z), -(1.0f - 2.0f * (x * x + y * y)) };
+		const float tu[3] = { 2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x) };
+		const float tr[3] = { 1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y + w * z), 2.0f * (x * z - w * y) };
+		LTVector hF = TrackDirToWorld(tf, vR, vU, vF);
+		LTVector hU = TrackDirToWorld(tu, vR, vU, vF);
+		LTVector hR = TrackDirToWorld(tr, vR, vU, vF);
+		if (hF.Mag() < 0.5f || hU.Mag() < 0.5f || hR.Mag() < 0.5f) return;
+		hF.Norm(); hU.Norm(); hR.Norm();
+		// the ring's sides go by the HORIZONTAL compass: the head's flat right and ahead
+		LTVector fR = hR - vU * hR.Dot(vU), fF = hF - vU * hF.Dot(vU);
+		if (fF.Mag() < 0.2f) fF = vU.Cross(fR);		// looking straight down or up
+		if (fR.Mag() < 0.01f || fF.Mag() < 0.01f) return;
+		fR.Norm(); fF.Norm();
+		const LTVector vC = vEye + hF * (0.30f * kWorldPerMetre);
+		const float rOut = 0.105f * kWorldPerMetre, rIn = 0.085f * kWorldPerMetre;
+		static const float kRed[3] = { 0.86f, 0.08f, 0.05f };
+		static const float kBlue[3] = { 0.30f, 0.38f, 0.95f };
+		int nKeep = 0;
+		for (int i = 0; i < s_nHits; ++i)
+		{
+			const Hit& h = s_Hits[i];
+			const double fAge = s_tNow - h.tAt;
+			if (fAge < 0.0 || fAge >= kHitLife) continue;
+			s_Hits[nKeep++] = h;
+			const float fT = (float)(fAge / kHitLife);
+			const float fA = (0.45f + 0.40f * h.fK) * (1.0f - fT) * (1.0f - fT);
+			const float fDeg = (float)(atan2(h.vFrom.Dot(fF), h.vFrom.Dot(fR)) * 57.29578);
+			const float fSpan = 50.0f + 30.0f * h.fK;
+			VRPrims_SetSector(vC, hR, hU, rIn, rOut, fDeg - fSpan * 0.5f, fSpan, h.bArmour ? kBlue : kRed, fA);
+		}
+		s_nHits = nKeep;
+	}
 }	// namespace
 
 const char* SlotName(int nSlot)
@@ -1179,6 +2097,10 @@ void OnWorldEntered()
 	s_bClipMemInit = true;
 	s_hHitTarget = LTNULL;
 	s_bRanDry = s_bNeedRack = false;
+	s_bPassed = s_bPassArmed = false;
+	for (int i = 0; i < kMags; ++i) { s_Mag[i].bLive = false; VRMagModels::Hide(i); }
+	s_hFarTarget = s_hFarFlying = s_hHeldGrenade = LTNULL;
+	s_bFarArmed = false;
 	Idle();
 }
 
@@ -1202,6 +2124,7 @@ bool OnReloadCommand(CWeaponModel* pWM)
 	{
 		pWM->VRSetAmmoInClip(0);
 		s_bRanDry = false;		// one still in the chamber
+		DropFromGun(pWM, true);
 		VRLog::Msg("VRReload: reload button - clip EJECTED from the %s with %d rounds (they go back to the"
 			" pouches); now dry until a clip goes in", pWM->GetWeapon()->szName, n);
 		Buzz(1, 0.3f, 20.0f);
@@ -1214,6 +2137,10 @@ bool OnReloadCommand(CWeaponModel* pWM)
 void OnClipRanOut(CWeaponModel* pWM)
 {
 	s_bRanDry = true;
+	// A bolt, a cartridge or a spear is the round itself: fired, it is gone.
+	char szSlug[64] = "";
+	if (pWM) VRWeaponSlugForId(pWM->GetWeaponId(), szSlug, sizeof(szSlug));
+	if (ManualReloadFor(pWM) && !VRGunParts::MagIsTheRound(szSlug)) DropFromGun(pWM, false);
 	VRLog::Msg("VRReload: the %s fired its clip empty - it drops; the next clip comes from the ammo pouch",
 		(pWM && pWM->GetWeapon()) ? pWM->GetWeapon()->szName : "?");
 	Buzz(1, 0.25f, 20.0f);
@@ -1246,6 +2173,7 @@ void Update(CGameClientShell* pShell, bool bRiding)
 	const VRSharedState& s = VRShared::State();
 	TrackHands(s);
 	TrackBody(s);
+	UpdateHitArcs(s);
 
 	CWeaponModel* pWM = pShell ? pShell->GetWeaponModel() : LTNULL;
 	CPlayerStats* pStats = pShell ? pShell->GetPlayerStats() : LTNULL;
@@ -1253,6 +2181,11 @@ void Update(CGameClientShell* pShell, bool bRiding)
 
 	const bool bAlive = pShell->IsPlayerInWorld() && !pShell->IsPlayerDead();
 	const int nCurW = pWM->GetWeaponId();
+	if (s_bPassed && (!bAlive || !s_bPassGun))
+	{
+		s_bPassed = false;
+		VRLog::Msg("VRPassGun: the gun goes back to the hand the Leftorium names (%s)", !bAlive ? "died" : "switched off");
+	}
 	{
 		const int c = CategoryOf(nCurW);
 		if (c >= 0) s_nLastUsed[c] = nCurW;
@@ -1265,6 +2198,43 @@ void Update(CGameClientShell* pShell, bool bRiding)
 		s_nWantWeapon = -1;
 	}
 
+	// SLAP THE MAGAZINE OUT (house standard 23.20, with manual reload): the
+	// open off hand swung through the magazine under the gun, fast, knocks the
+	// clip out - the reload button's eject, by hand. Not within a second of a
+	// clip going in (the hand leaving the well is fast too), and not while the
+	// off hand holds anything. VRSlapMag 0 turns it off; VRSlapSpeed m/s.
+	{
+		static int s_nClipWas = -1;
+		static double s_tClipIn = 0.0, s_tSlapped = 0.0;
+		const int nClip = pWM->GetAmmoInClip();
+		if (s_nClipWas == 0 && nClip > 0) s_tClipIn = s_tNow;
+		s_nClipWas = nClip;
+		const VRHandState& o = s.Hands[0];
+		const VRHandState& g = s.Hands[1];
+		const bool bOffOpen = o.nActive && !(o.nButtons & VRBTN_GRIP) && o.fGrip < 0.5f && !s_bClipInHand && !s_h[0].bTaken;
+		if (bAlive && nClip > 0 && bOffOpen && g.nActive && ManualReloadFor(pWM)
+			&& GetConsoleFloat("VRSlapMag", 1.0f) > 0.0f
+			&& s_tNow - s_tClipIn > 1.0 && s_tNow - s_tSlapped > 0.8
+			&& s_h[0].fSpeed >= GetConsoleFloat("VRSlapSpeed", 1.2f) && s_h[0].nCount >= 2)
+		{
+			float f[3]; HandForward(g, f);
+			float dPalm[3]; VRShared::GunPalmShift(dPalm);
+			const bool bLong = CategoryOf(nCurW) == CAT_LONG;
+			float m[3];
+			for (int a = 0; a < 3; ++a) m[a] = g.fPosX * (a == 0) + g.fPosY * (a == 1) + g.fPosZ * (a == 2) + dPalm[a] + f[a] * (bLong ? 0.12f : 0.03f);
+			m[1] -= 0.08f;		// the magazine itself, below the well
+			const float d[3] = { o.fPosX - m[0], o.fPosY - m[1], o.fPosZ - m[2] };
+			const float fDist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+			if (fDist < GetConsoleFloat("VRSlapReach", 0.10f))
+			{
+				s_tSlapped = s_tNow;
+				VRLog::Msg("VRReload: the off hand SLAPPED the magazine out (%.1f m/s, %.0f cm from it)", s_h[0].fSpeed, fDist * 100.0f);
+				Buzz(0, 0.5f, 25.0f);
+				OnReloadCommand(pWM);
+			}
+		}
+	}
+
 	// Grip edges per hand, by the analog value or the button.
 	bool bDown[2], bUp[2];
 	for (int h = 0; h < 2; ++h)
@@ -1274,6 +2244,11 @@ void Update(CGameClientShell* pShell, bool bRiding)
 		bDown[h] = bGrip && !s_h[h].bGripWas;
 		bUp[h] = !bGrip && s_h[h].bGripWas;
 		s_h[h].bGripWas = bGrip;
+		if (s_nSwapSettle > 0)
+		{
+			bDown[h] = bUp[h] = false;
+			if (bGrip) s_h[h].bTaken = true;
+		}
 		if (bUp[h]) s_h[h].bTaken = false;
 		// WHERE A GRIP CLOSED, in the body's frame (metres from the neck point:
 		// toward the gun hand, up, forward), so a headset run shows where the
@@ -1292,6 +2267,8 @@ void Update(CGameClientShell* pShell, bool bRiding)
 			}
 		}
 	}
+
+	if (s_nSwapSettle > 0) --s_nSwapSettle;
 
 	// Which slot each hand is in. A tick in the hand when it arrives, so a
 	// slot can be found without looking.
@@ -1324,6 +2301,13 @@ void Update(CGameClientShell* pShell, bool bRiding)
 		}
 	}
 
+	// A GRENADE CAUGHT, a pickup pulled from afar, a ladder held: each takes
+	// the grip before the holsters see it.
+	UpdateCatch(s, pWM, bDown, bAlive && !bRiding);
+	UpdateGrabFar(s, pWM, bDown, bAlive && !bRiding);
+	UpdateClimb(s, bDown, bAlive && !bRiding);
+	UpdateSwim(s, pWM, bAlive && !bRiding);
+
 	// HOLSTERS: the gun hand's grip closing inside one of its slots.
 	if (s_bHolsters && bAlive && !bRiding && bDown[1] && nSlotOf[1] >= 0 && nSlotOf[1] != SLOT_POUCH
 		&& !pWM->IsDisabled())
@@ -1339,12 +2323,20 @@ void Update(CGameClientShell* pShell, bool bRiding)
 		UpdateRack(s, pWM, bDown[0], bUp[0]);
 		UpdateSlideState(s, pWM);
 		UpdateClipInHand(s, pWM);
+		UpdateHints(s, pWM, pStats, true);
 	}
 	else
+	{
 		s_bClipInHand = s_bRacking = false;
+		VRMagModels::SetHeld(false, LTVector(0.0f, 0.0f, 0.0f), LTNULL);
+	}
+	UpdateMags();
 
 	// SWING MELEE.
 	UpdateMelee(s, pWM, bRiding || !bAlive);
+
+	// DOORS, SWITCHES AND CONSOLES BY HAND (the world positions just tracked).
+	UpdateUseByHand(s, pShell, pWM, bDown, bAlive && !bRiding);
 
 	// THE WRIST DISPLAY.
 	UpdateWrist(s, pStats, bAlive);
@@ -1405,6 +2397,64 @@ void Update(CGameClientShell* pShell, bool bRiding)
 			VRShared::OverrideGunAim(fYaw, fPitch);
 		}
 	}
+
+	// PASS THE GUN, then its WEIGHT (after the two hands, so it trails the aim
+	// they make).
+	UpdatePass(s, nCurW, bAlive && !bRiding && !pWM->IsDisabled(), bDown[0], nSlotOf[0]);
+	UpdateWeight(s, nCurW, bAlive && !bRiding && !pWM->IsDisabled());
+}
+
+void SetBodyState(bool bOnLadder, bool bInWater)
+{
+	s_bOnLadder = bOnLadder;
+	s_bInWater = bInWater;
+}
+
+int TakeBodyPush(float* pfClimbVy, LTVector* pvSwimAdd)
+{
+	int n = 0;
+	if (s_bClimbing && VRShared::IsLive()) { *pfClimbVy = s_fClimbVy; n |= 1; }
+	if (s_bSwimPush && VRShared::IsLive()) { *pvSwimAdd = s_vSwimAdd; n |= 2; }
+	s_vSwimAdd.Init(0.0f, 0.0f, 0.0f);
+	s_bSwimPush = false;
+	return n;
+}
+
+bool GunPassed()
+{
+	return s_bPassGun && s_bPassed;
+}
+
+bool NoteHit(const LTVector& vFrom, float fStrength, bool bArmour)
+{
+	LTVector v = vFrom;
+	const float fMag = v.Mag();
+	if (fMag < 0.0001f) return false;
+	v = v * (1.0f / fMag);
+	// straight down or up (a fall, a floor burning): there is no side to point at
+	LTVector vEye, vR, vU, vF;
+	if (!CameraFrame(vEye, vR, vU, vF)) return false;
+	LTVector vFlat = v - vU * v.Dot(vU);
+	if (vFlat.Mag() < 0.35f) return false;
+	vFlat.Norm();
+	if (s_nHits == 3) { s_Hits[0] = s_Hits[1]; s_Hits[1] = s_Hits[2]; s_nHits = 2; }
+	Hit& h = s_Hits[s_nHits++];
+	h.vFrom = vFlat;
+	h.tAt = NowSec();
+	h.fK = fStrength < 0.0f ? 0.0f : (fStrength > 1.0f ? 1.0f : fStrength);
+	h.bArmour = bArmour;
+	return true;
+}
+
+void Kick(int nWeaponId, float fDeg)
+{
+	if (s_nWeight <= 0 || fDeg <= 0.0f || WeightOf(nWeaponId) <= 0.0f) return;
+	s_fKick += fDeg * ((s_nWeight >= 2) ? 1.0f : 0.6f);
+	if (s_fKick > 12.0f) s_fKick = 12.0f;
+	static int s_nSaid = 0;
+	if (s_nSaid++ < 12)
+		VRLog::Msg("VRGunWeight: the %s kicks %.1f deg (the game's %.1f, %s)", WeaponName(nWeaponId), s_fKick, fDeg,
+			s_nWeight >= 2 ? "heavy" : "light");
 }
 
 bool TwoHanded()
@@ -1504,15 +2554,60 @@ bool ThrowTrigger(CWeaponModel* pWM, bool bTrigger, bool* pbFire)
 		for (int i = 0; i < s_nSwing; ++i)
 			if (s_tNow - s_tSwing[i] <= 0.10 && (nBest < 0 || s_fSwing[i] > s_fSwing[nBest])) nBest = i;
 		const float fSpeed = (nBest >= 0) ? s_fSwing[nBest] : 0.0f;
+		const int nSwingKept = s_nSwing;
 		s_nSwing = 0;
 		const float fMin = GetConsoleFloat("VRThrowMinSpeed", 1.0f);
 		LTVector vEye, vR, vU, vF;
 		if (fSpeed >= fMin && nBest >= 0 && CameraFrame(vEye, vR, vU, vF))
 		{
-			LTVector d = TrackDirToWorld(s_vSwing[nBest], vR, vU, vF);
+			// THE LAST STRETCH OF THE SWING, NOT ITS ONE FASTEST SAMPLE. A hand
+			// moves in an arc, so a single frame's direction can sit well off the
+			// line the player meant. The samples of the last VRThrowWindowSec are
+			// summed (a fast sample counts for more because it is a longer vector).
+			float fSum[3] = { 0.0f, 0.0f, 0.0f };
+			const double fWindow = GetConsoleFloat("VRThrowWindowSec", 0.08f);
+			for (int i = 0; i < nSwingKept; ++i)
+				if (s_tNow - s_tSwing[i] <= fWindow)
+					for (int a = 0; a < 3; ++a) fSum[a] += s_vSwing[i][a];
+			LTVector d = TrackDirToWorld(fSum, vR, vU, vF);
+			if (d.Mag() < 0.0001f) d = TrackDirToWorld(s_vSwing[nBest], vR, vU, vF);
 			if (d.Mag() > 0.0001f)
 			{
 				d.Norm();
+
+				// PEOPLE LOOK AT WHAT THEY THROW AT. A throw within
+				// VRThrowAssistDeg of the view is pulled that share of the way to
+				// it, across only: how high it goes stays the hand's. A throw well
+				// away from the view is left exactly as it was thrown.
+				const float fAssist = GetConsoleFloat("VRThrowAssist", 0.6f);
+				// The camera object here is the body's yaw, not the head: the view
+				// the player is shown is kept by the shell.
+				LTVector vLook = vF;
+				{
+					LTVector vVP, vLU, vLR, vLF; LTRotation rV;
+					if (g_pGameClientShell->VRGetViewRay(vVP, rV))
+					{
+						g_pLTClient->GetRotationVectors(&rV, &vLU, &vLR, &vLF);
+						vLook = vLF;
+					}
+				}
+				LTVector fl(d.x, 0.0f, d.z), vw(vLook.x, 0.0f, vLook.z);
+				const float fFlat = fl.Mag();
+				if (fAssist > 0.0f && fFlat > 0.05f && vw.Mag() > 0.05f)
+				{
+					LTVector fn = fl; fn.Norm(); vw.Norm();
+					float fDot = fn.Dot(vw);
+					if (fDot > 1.0f) fDot = 1.0f;
+					if (fDot < -1.0f) fDot = -1.0f;
+					if ((float)acos(fDot) * 57.29578f <= GetConsoleFloat("VRThrowAssistDeg", 30.0f))
+					{
+						LTVector mix = fn * (1.0f - fAssist) + vw * fAssist;
+						mix.Norm();
+						d.x = mix.x * fFlat;
+						d.z = mix.z * fFlat;
+						d.Norm();
+					}
+				}
 				s_vThrowDir = d;
 				s_fThrowSpeed = fSpeed;
 				s_nThrowState = 2;
@@ -1542,11 +2637,43 @@ bool TakeThrow(CWeaponModel* pWM, LTVector* pDir, float* pfVelocity)
 	if (k > 1.5f) k = 1.5f;
 	*pDir = s_vThrowDir;
 	*pfVelocity = fBase * k;
+	// THROWN THINGS CARRY YOUR RUN (house rule 23.4). The game's projectile flies at
+	// its own speed along the aim and never adds the thrower's motion, so a coin
+	// thrown forward while running left the hand slower than the player. The
+	// player's own velocity goes on AFTER the strength above, not scaled by it:
+	// running forward adds, running backward takes away.
+	LTVector vCarry(0.0f, 0.0f, 0.0f);
+	if (GetConsoleFloat("VRThrowCarryRun", 1.0f) > 0.0f && g_pGameClientShell && g_pGameClientShell->GetMoveMgr())
+		vCarry = g_pGameClientShell->GetMoveMgr()->GetVelocity();
+	LTVector vSum = s_vThrowDir * (*pfVelocity) + vCarry;
+	const float fSum = vSum.Mag();
+	if (fSum > 1.0f && *pfVelocity > 0.0f)
+	{
+		*pDir = vSum / fSum;
+		*pfVelocity = fSum;
+	}
 	s_bThrowSent = true;
 	if (s_nThrowState == 3) s_nThrowState = 0;
-	VRLog::Msg("VRThrow: %s sent at %.0f units/s (%.2f of its own %.0f), toward (%.2f %.2f %.2f)",
-		pA ? pA->szName : "?", *pfVelocity, k, fBase, s_vThrowDir.x, s_vThrowDir.y, s_vThrowDir.z);
+	VRLog::Msg("VRThrow: %s sent at %.0f units/s (%.2f of its own %.0f, plus the run %.0f), toward (%.2f %.2f %.2f)",
+		pA ? pA->szName : "?", *pfVelocity, k, fBase, vCarry.Mag(), pDir->x, pDir->y, pDir->z);
 	return true;
+}
+
+// A ROOM point (tracking space, metres) in the WORLD, from the real eye, as the hands are drawn.
+bool RoomToWorld(const float* p, LTVector& vOut)
+{
+	LTVector vEye, vR, vU, vF;
+	if (!p || !VRShared::IsLive() || !CameraFrame(vEye, vR, vU, vF)) return false;
+	vOut = TrackToWorld(VRShared::State(), p, vEye, vR, vU, vF);
+	return true;
+}
+
+// A ROOM direction in the WORLD (not normalised beyond what it was).
+LTVector RoomDirToWorld(const float* d)
+{
+	LTVector vEye, vR, vU, vF;
+	if (!d || !CameraFrame(vEye, vR, vU, vF)) return LTVector(0.0f, 0.0f, 0.0f);
+	return TrackDirToWorld(d, vR, vU, vF);
 }
 
 }	// namespace VRPhysical

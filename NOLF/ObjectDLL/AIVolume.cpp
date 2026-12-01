@@ -557,6 +557,24 @@ void CAIVolume::Init(int32 iVolume, const AIVolume& vol)
 	m_bVertical = vol.IsVertical();
 }
 
+void CAIVolume::InitBox(int32 iVolume, const char* szName, const LTVector& vMin, const LTVector& vMax)
+{
+    m_hstrName = g_pLTServer->CreateString((char*)szName);
+
+	m_iVolume = iVolume;
+
+	// Same corners as Init: front is +z, right is +x, top is +y.
+
+    m_vFrontTopRight    = LTVector(vMax.x, vMax.y, vMax.z);
+    m_vFrontTopLeft     = LTVector(vMin.x, vMax.y, vMax.z);
+    m_vBackTopRight     = LTVector(vMax.x, vMax.y, vMin.z);
+    m_vBackTopLeft      = LTVector(vMin.x, vMax.y, vMin.z);
+    m_vFrontBottomRight = LTVector(vMax.x, vMin.y, vMax.z);
+    m_vFrontBottomLeft  = LTVector(vMin.x, vMin.y, vMax.z);
+    m_vBackBottomRight  = LTVector(vMax.x, vMin.y, vMin.z);
+    m_vBackBottomLeft   = LTVector(vMin.x, vMin.y, vMin.z);
+}
+
 void CAIVolume::EnumerateSearchNodes(uint32* aiSearchNodes, uint32* pcSearchNodes, const uint32 nMaxSearchNodes) const
 {
 	for ( uint32 iNode = 0 ; iNode < g_pAINodeMgr->GetNumNodes() && *pcSearchNodes < nMaxSearchNodes ; iNode++ )

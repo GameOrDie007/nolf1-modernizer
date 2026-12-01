@@ -62,7 +62,7 @@ LTBOOL CFolderEscape::Build()
 	// THE MANUAL, as a book in the hand, when it ships beside the game. Greyed
 	// until the host's book layer says it can draw it.
 	if (VRBook::Installed())
-		m_pBookCtrl = AddTextItem("Game Manual", CMD_BOOK, 0);
+		m_pBookCtrl = AddTextItem("Game Tome", CMD_BOOK, 0);
 
 	AddTextItem(IDS_MAIN, FOLDER_CMD_MAIN, IDS_HELP_MAIN);
 	AddTextItem(IDS_EXIT, FOLDER_CMD_QUIT, IDS_HELP_EXIT);

@@ -102,6 +102,7 @@ protected:
     uint32  OnCommand(uint32 dwCommand, uint32 dwParam1, uint32 dwParam2);
 	void	SetDummyStatusState(HSTRING hStr, DWORD dwWaitTime, int nNextState = FSS_IDLE);
 	int		AddServerCtrl(CGameSpyServer* pGame);
+	int		AddGodPlaceholderCtrl();	// the Game Or Die server's row before it answers
 	int		AddPlayerCtrl(CGameSpyPlayer* pPlr);
 	int		AddOptionCtrl(int nID, int nStringId);
 	int		AddOptionCtrl(int nID, char *pszValue);

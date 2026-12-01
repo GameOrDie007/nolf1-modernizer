@@ -27,6 +27,10 @@ CSliderCtrl::CSliderCtrl()
 	m_hText = LTNULL;
 	m_pFont = LTNULL;
     m_bNumDisplay = LTFALSE;
+	m_bVRValue = false;
+	m_nVROffset = m_nVRDecimals = m_nVRDefault = 0;
+	m_fVRScale = 1.0f;
+	m_szVRSuffix[0] = 0;
 	m_pnValue = LTNULL;
 	m_nMinSlider = 0;
 	m_nMaxSlider = 100;
@@ -316,6 +320,18 @@ void CSliderCtrl::Render ( HSURFACE hDestSurf )
 		m_pFont->Draw(szVal, hDestSurf, xPos, yPos, LTF_JUSTIFY_CENTER, color);
 	}
 
+	if (m_bVRValue)
+	{
+		char szVal[32];
+		const float f = (float)(m_nSliderPos - m_nVROffset) * m_fVRScale;
+		const bool bSigned = m_nVROffset != 0 && m_nVROffset > m_nMinSlider;
+		if (m_nVRDecimals > 0) sprintf(szVal, bSigned ? "%+.*f%s" : "%.*f%s", m_nVRDecimals, f, m_szVRSuffix);
+		else sprintf(szVal, bSigned ? "%+d%s" : "%d%s", (int)(f + (f < 0.0f ? -0.5f : 0.5f)), m_szVRSuffix);
+		xPos = m_pos.x + m_rcRight.right + 8;
+		yPos = m_pos.y;
+		m_pFont->Draw(szVal, hDestSurf, xPos, yPos, LTF_JUSTIFY_LEFT, color);
+	}
+
 
 }
 
@@ -335,4 +351,22 @@ LTBOOL CSliderCtrl::OnLButtonUp(int x, int y)
 	if (m_bOverRight) return OnRight();
 	return LTFALSE;
 
+}
+
+void CSliderCtrl::SetVRValue(int nOffset, float fScale, int nDecimals, const char* pSuffix, int nDefault)
+{
+	m_bVRValue = true;
+	m_nVROffset = nOffset; m_fVRScale = fScale; m_nVRDecimals = nDecimals; m_nVRDefault = nDefault;
+	strncpy(m_szVRSuffix, pSuffix ? pSuffix : "", sizeof(m_szVRSuffix) - 1);
+	m_szVRSuffix[sizeof(m_szVRSuffix) - 1] = 0;
+}
+
+// Select on a VR Options slider: back to its default. Every other slider in the
+// game keeps ignoring the press, as it always did.
+LTBOOL CSliderCtrl::OnEnter()
+{
+	if (!m_bVRValue || m_nSliderPos == m_nVRDefault) return LTFALSE;
+	SetSliderPos(m_nVRDefault);
+	g_pInterfaceMgr->RequestInterfaceSound(IS_SELECT);
+	return LTTRUE;
 }

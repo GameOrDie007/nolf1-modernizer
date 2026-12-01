@@ -30,6 +30,7 @@ class VolumeBrush : public GameBase
 		ContainerCode	GetCode()		const { return m_eContainerCode; }
         LTVector		GetCurrent()    const { return m_vCurrent; }
         LTBOOL			GetHidden()     const { return m_bHidden; }
+        LTFLOAT			GetDamage()     const { return m_fDamage; }	// VR navigation (VRNav.cpp)
 
 	protected :
 

@@ -485,6 +485,8 @@ call "D:\GameDev\no-one-lives-forever-master\NOLF\_after_build_debug.bat"</Comma
     <ClCompile Include="ParticleSystem.cpp" />
     <ClCompile Include="PickupItem.cpp" />
     <ClCompile Include="PlayerObj.cpp" />
+    <ClCompile Include="VRBots.cpp" />
+    <ClCompile Include="VRNav.cpp" />
     <ClCompile Include="PlayerVehicle.cpp" />
     <ClCompile Include="PolyGrid.cpp" />
     <ClCompile Include="Projectile.cpp" />
@@ -730,6 +732,8 @@ call "D:\GameDev\no-one-lives-forever-master\NOLF\_after_build_debug.bat"</Comma
     <ClInclude Include="PickupItem.h" />
     <ClInclude Include="PlayerButes.h" />
     <ClInclude Include="PlayerObj.h" />
+    <ClInclude Include="VRBots.h" />
+    <ClInclude Include="VRNav.h" />
     <ClInclude Include="PlayerVehicle.h" />
     <ClInclude Include="PolyGrid.h" />
     <ClInclude Include="Projectile.h" />

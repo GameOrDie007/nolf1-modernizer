@@ -69,6 +69,11 @@ namespace VRPhysical
 	// support hand leave it alone until it opens. 0 off hand, 1 gun hand.
 	bool	GripTaken(int nHand);
 
+	// A room point (tracking space, metres) / direction in the world, from the real eye
+	// as the hands are drawn. False with no headset or no camera.
+	bool	RoomToWorld(const float* p, LTVector& vOut);
+	LTVector RoomDirToWorld(const float* d);
+
 	// MANUAL RELOAD, asked by the weapon.
 	// Does it apply to the weapon in hand right now (switch on, VR live, a
 	// firearm with a clip, a reload of its own)?
@@ -110,6 +115,30 @@ namespace VRPhysical
 
 	// For the wrist display and the log.
 	const char* SlotName(int nSlot);
+
+	// PASS THE GUN (VRPassGun): the off hand took the gun, so the gun hand is
+	// the other one from the Leftorium's for now. Read where the Leftorium is
+	// applied (GameClientShell), which flips the hands for everything.
+	bool	GunPassed();
+
+	// CLIMBING AND SWIMMING BY HAND (VRClimbByHand, VRSwimByArms), from the
+	// move code once a frame: the body's state in, the push out. Bit 1: a hand
+	// holds a ladder and the body's vertical speed is *pfClimbVy (world units a
+	// second); bit 2: the arms stroked and *pvSwimAdd is added to the velocity.
+	void	SetBodyState(bool bOnLadder, bool bInWater);
+	int		TakeBodyPush(float* pfClimbVy, LTVector* pvSwimAdd);
+
+	// GUN WEIGHT (VRGunWeight): the game's own kick for a shot, in degrees, as
+	// the flat game would pitch the view (FireRecoilPitch x FireRecoilMult). The
+	// gun hand takes it instead and brings it back down. Nothing while off.
+	void	Kick(int nWeaponId, float fDeg);
+
+	// DAMAGE FROM THE SIDE (VRDamageDir 1, the default): a red slice on a ring
+	// in front of the eyes, on the side the hit came from - the top for ahead,
+	// the bottom for behind. vFrom is a WORLD direction toward the attacker;
+	// fStrength 0..1; bArmour draws it in the game's armour blue. False when the
+	// hit has no side to show (straight up or down): keep the full flash then.
+	bool	NoteHit(const LTVector& vFrom, float fStrength, bool bArmour);
 }
 
 #endif

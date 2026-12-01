@@ -227,7 +227,8 @@ enum ServerShell
 {
 	SERVERSHELL_INIT,
 	SERVERSHELL_NEXTWORLD,
-	SERVERSHELL_SETWORLD
+	SERVERSHELL_SETWORLD,
+	SERVERSHELL_VRBOTS		// the dedicated server (nolfds): bot count as text
 };
 
 // EOF...

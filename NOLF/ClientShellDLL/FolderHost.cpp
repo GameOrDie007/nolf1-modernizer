@@ -23,6 +23,7 @@ VarTrack	g_vtNetPort;
 VarTrack	g_vtNetBandwidthSelection;
 VarTrack	g_vtNetBandwidthCustom;
 extern VarTrack g_vtPlayerName;
+extern const char* VRNetPlayerName();
 
 #define DEFAULT_PORT	27888
 
@@ -691,7 +692,7 @@ LTBOOL CFolderHost::LaunchGame()
 	FillGameStruct(&gameInfo);
 	// Setup our client.
 	clientData.m_dwTeam = (uint32)GetConsoleInt("NetPlayerTeam",0);
-	SAFE_STRCPY(clientData.m_sName,g_vtPlayerName.GetStr());
+	SAFE_STRCPY(clientData.m_sName,VRNetPlayerName());
 
 	req.m_Type = STARTGAME_HOST;
 	req.m_pGameInfo = &gameInfo;

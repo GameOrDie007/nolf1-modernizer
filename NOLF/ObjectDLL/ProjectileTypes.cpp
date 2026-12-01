@@ -93,8 +93,41 @@ CGrenade::CGrenade() : CProjectile()
 	m_eLastHitSurface = ST_UNKNOWN;
 
 	m_bRotatedToRest = LTFALSE;
+	m_bVRHeld = LTFALSE;
+	m_dwVRFlags = 0;
 
 	ResetRotationVel();
+}
+
+void CGrenade::VRHold(HOBJECT hPlayer)
+{
+	if (m_bVRHeld || !m_hObject) return;
+	m_bVRHeld = LTTRUE;
+	m_hFiredFrom = hPlayer;
+	m_dwVRFlags = g_pLTServer->GetObjectFlags(m_hObject);
+	g_pLTServer->SetObjectFlags(m_hObject, m_dwVRFlags & ~(FLAG_GRAVITY | FLAG_TOUCH_NOTIFY | FLAG_SOLID));
+	LTVector vZero(0.0f, 0.0f, 0.0f);
+	g_pLTServer->SetVelocity(m_hObject, &vZero);
+	g_pLTServer->SetAcceleration(m_hObject, &vZero);
+	m_bUpdating = LTFALSE;
+	if (m_bRotatedToRest) g_lstGrenades.Remove(this);
+	m_bRotatedToRest = LTFALSE;
+}
+
+void CGrenade::VRThrow(HOBJECT hPlayer, const LTVector& vPos, const LTVector& vVel)
+{
+	if (!m_bVRHeld || !m_hObject) return;
+	m_bVRHeld = LTFALSE;
+	m_hFiredFrom = hPlayer;
+	LTVector vP = vPos, vV = vVel;
+	g_pLTServer->SetObjectPos(m_hObject, &vP);
+	g_pLTServer->SetObjectFlags(m_hObject, m_dwVRFlags | FLAG_GRAVITY | FLAG_TOUCH_NOTIFY);
+	g_pLTServer->SetVelocity(m_hObject, &vV);
+	const float fSpeed = vV.Mag();
+	if (fSpeed > 0.01f) m_vDir = vV / fSpeed;
+	m_cBounces = 0;
+	m_bUpdating = LTTRUE;
+	ResetRotationVel(&vV);
 }
 
 // ----------------------------------------------------------------------- //

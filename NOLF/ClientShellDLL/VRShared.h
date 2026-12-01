@@ -30,8 +30,10 @@
 // The pause menu's own picture: one eye wide, transparent where there is
 // no menu art. Presented by the host as a world-anchored quad.
 #define VRSHARED_OVLTEX_NAME	L"Local\\NOLFVR_OvlTex"
+// The scope's picture for the observer view (block v23, nScopeTexSerial).
+#define VRSHARED_SCOPETEX_NAME	L"Local\\NOLFVR_ScopeTex"
 #define VRSHARED_MAGIC		0x56464C4E		// 'NLFV'
-#define VRSHARED_VERSION	22		// 22: the menu pointer  21: the headset refresh rate  20: Game Or Die Hands (grip pose, touch)  19: host process id  18: recenter  17: haptics  16: the frame marker in memory  15: pause overlay  7: optical centres  8: exact pose  9: fov calibration  10: head-as-mouse  11: body yaw  12: per-eye frustum  13: shared eye texture  14: thumbstick axes
+#define VRSHARED_VERSION	23		// 23: the refresh-rate row  22: the menu pointer  21: the headset refresh rate  20: Game Or Die Hands (grip pose, touch)  19: host process id  18: recenter  17: haptics  16: the frame marker in memory  15: pause overlay  7: optical centres  8: exact pose  9: fov calibration  10: head-as-mouse  11: body yaw  12: per-eye frustum  13: shared eye texture  14: thumbstick axes
 
 // Bits packed into VRHandState::nButtons. These belong to the contract, not
 // to either process: the host sets them and the client reads them. They lived
@@ -543,7 +545,7 @@ typedef void (__cdecl *VRPrimPublishFn)(const VRPrimFrame*);
 // ---------------------------------------------------------------------------
 #define VRHANDS_MAGIC		0x53444E48	// 'HNDS'
 #define VRHANDS_VERSION		1
-#define VRHANDS_MAX_VERTS	24576
+#define VRHANDS_MAX_VERTS	98304	// both hands, three a triangle: the Bond-build hand is 13,568 triangles (40,704) a hand; 24,576 dropped it whole
 #define VRHANDS_F_HIDEGUNHANDS	(1u << 0)
 
 #pragma pack(push, 4)
@@ -641,7 +643,7 @@ struct VRHandState
 	uint32_t	nButtons;
 
 	// Thumbstick, -1..+1, X right and Y up. Added in version 14: without an
-	// analog stick there was no way to walk, and the owner could not reach a
+	// analog stick there was no way to walk, and the player could not reach a
 	// keyboard. The reserved space this struct's comment promised is what
 	// made it a version bump rather than a redesign.
 	float		fStickX, fStickY;
@@ -887,7 +889,7 @@ struct VRSharedState
 	// host every frame, and that read waited behind the host's copy out of
 	// the shared texture, which waited on the GPU for the game's release of
 	// its mutex, which waited behind the host - 82-148 ms holds every two
-	// to three seconds in the tester's host log, every one in the "marker" step.
+	// to three seconds in a host log, every one in the "marker" step.
 	// So the number rides here instead. nMarkerPainted: the client, when it
 	// paints. nEyeTexMarker: the renderer, when it publishes the eye texture
 	// that carries that paint, written before nEyeTexSerial. The swatches
@@ -949,6 +951,22 @@ struct VRSharedState
 	// game's menu coordinates (R2D_PointerToCanvas).
 	uint32_t	nPointer[2];
 	float		fPointer[2][2];
+
+	// THE REFRESH-RATE ROW (v23). The host lists the rates the runtime offers,
+	// lowest first (nRefreshCount 0 when it offers no choice); the client asks
+	// for one by writing fRefreshWant and then bumping nRefreshWantSerial, and
+	// the host requests it at once - no restart. The renderer's frame cap
+	// follows the headset's rate when the wanted rate is above 95.
+	uint32_t	nRefreshCount;
+	float		fRefreshRates[8];
+	float		fRefreshWant;
+	uint32_t	nRefreshWantSerial;
+
+	// THE SCOPE ON THE DESKTOP (v23). While the scope is at the eye and the
+	// player has "Observer view through scopes" on, the renderer copies the
+	// scope's picture into VRSHARED_SCOPETEX_NAME and bumps this; the host's
+	// observer view shows it while it keeps moving.
+	uint32_t	nScopeTexSerial;
 };
 
 #define VRTOUCH_TRIGGER	(1u << 0)
@@ -961,7 +979,7 @@ struct VRSharedState
 // processes would silently read each other's fields at the wrong offsets.
 #ifdef __cplusplus
 static_assert(sizeof(VRHandState) == 48, "VRHandState layout changed");
-static_assert(sizeof(VRSharedState) == 480, "VRSharedState layout changed");
+static_assert(sizeof(VRSharedState) == 528, "VRSharedState layout changed");
 #endif
 
 
@@ -980,7 +998,7 @@ namespace VRShared
 
 	// True while the host has updated within the last second. Going false is
 	// how the client falls back to a static camera rather than freezing on a
-	// stale pose (hard rule #3).
+	// stale pose (a project rule).
 	bool	IsLive();
 
 	// True once the host PROCESS has exited (block v19). Checked at most
@@ -993,6 +1011,16 @@ namespace VRShared
 	// Code that DRAWS mirrors by the physical hand: the gun held in the left
 	// hand is a mirror image, and its right-side offsets change sign.
 	void	SetSwapHands(bool bSwap);
+
+	// A HELD BUTTON NEVER ACTS ON THE NEXT SCREEN: every button held now
+	// (only the trigger when bTriggerOnly) reads as up until it is let go.
+	// The grip is never held back. Called when the screen changes.
+	void	RequireRelease(bool bTriggerOnly);
+
+	// THE REFRESH-RATE ROW: the rates the headset offers, lowest first (0 when
+	// it offers no choice or the host is older), and a request for one.
+	int		RefreshRates(float* pOut, int nMax);
+	void	RequestRefresh(float fHz);
 	bool	SwapHands();
 
 	// THE GUN AT THE PALM. The gun hand's palm (the runtime's grip pose)
@@ -1021,6 +1049,9 @@ namespace VRShared
 	// The sticks are separate (VRSwapSticks): off, the left physical stick
 	// moves and the right turns, with or without the Leftorium.
 	void	SetSwapSticks(bool bSwap);
+	// How far a trigger pull fires (0.1-0.9, 0.5 = as the host decides) and how
+	// far the stick goes for full speed (0.5-1.0, 1 = all the way): VR Options.
+	void	SetControllerFeel(float fTriggerPull, float fStickFull);
 	bool	SwapSticks();
 
 	// Tells the host the game's true render surface size, which it cannot

@@ -91,7 +91,7 @@ bool VRPrims_DrawnMuzzle(LTVector& vOut);
 // muzzle is wrong on every weapon, and a fixed offset back from the muzzle is
 // wrong on all but one, because the guns are different lengths (headset
 // testing, 19 September). The centroid of the drawn nodes is neither: it scales with
-// whatever model is in his hand.
+// whatever model is in the player's hand.
 void VRPrims_NoteDrawnGunCentre(const LTVector& vWorld);
 bool VRPrims_DrawnGunCentre(LTVector& vOut);
 void     VRPrims_RememberRebase();
@@ -117,13 +117,36 @@ void VRPrims_ClearScopeLens();
 // A PANEL IN THE WORLD wearing a 2D surface the client drew (physical play's
 // wrist display): four WORLD corners, top-left, top-right, bottom-right,
 // bottom-left, and an alpha for the whole panel. Good for the next publish
-// only, set it every frame it should show. LTNULL clears it.
-void VRPrims_SetSurfaceQuad(HSURFACE hSurf, const LTVector* pCorners, float fAlpha);
+// only, set it every frame it should show. LTNULL clears it. bOverWorld: drawn
+// over whatever is nearer (a panel to read, not cut by a wall the player stands at).
+void VRPrims_SetSurfaceQuad(HSURFACE hSurf, const LTVector* pCorners, float fAlpha, bool bOverWorld = false);
 
 // A FLAT DISC for this frame (a glove cuff's screen): its centre, two unit axes in
 // its plane, its radius, a colour (0..1) and an alpha. Depth-tested, unlit.
+// THE COMFORT VIGNETTE for this frame: rings of angles round fwd, seen from
+// vEye, clear inside fInnerDeg and dark (fAlpha) from fOuterDeg out to the
+// edge of any lens. Drawn far off and over everything (no depth test), so
+// each eye sees it through its own projection and no wall cuts it.
+void VRPrims_SetVignette(const LTVector& vEye, const LTVector& vFwd, const LTVector& vRight,
+						 const LTVector& vUp, float fInnerDeg, float fOuterDeg, float fAlpha);
+
 void VRPrims_SetDisc(const LTVector& vC, const LTVector& vAx, const LTVector& vAy, float fR,
 					 const float* pRGB, float fAlpha);
+// A FLAT RING OR A SLICE OF ONE for this frame (the cuff's bar, the weapon wheel): as
+// SetDisc, between radii fRIn and fROut, from fDeg0 for fSpanDeg degrees. Angles are in
+// the vAx/vAy plane: 0 along vAx, 90 along vAy; a negative span goes the other way
+// (clockwise to a viewer who sees vAx to the right and vAy up). Up to 12 a frame,
+// discs included.
+void VRPrims_SetSector(const LTVector& vC, const LTVector& vAx, const LTVector& vAy,
+					   float fRIn, float fROut, float fDeg0, float fSpanDeg,
+					   const float* pRGB, float fAlpha);
+// ...the same following a SHAPE (a glove cuff's own outline): pShape holds
+// VRPRIM_SHAPE_N radii, one every 360/N degrees from vAx toward vAy, and fRIn / fROut
+// are then shares of it (0.8 and 0.96: a band just inside the outline; 0 and 1: all of it).
+#define VRPRIM_SHAPE_N	72
+void VRPrims_SetShapedSector(const LTVector& vC, const LTVector& vAx, const LTVector& vAy, const float* pShape,
+							 float fRIn, float fROut, float fDeg0, float fSpanDeg,
+							 const float* pRGB, float fAlpha);
 
 // A SOLID BOX for this frame (the clip in the hand): eight world corners, corner
 // i at (bit 0: -/+ across, bit 1: -/+ up, bit 2: -/+ along), the body colour and

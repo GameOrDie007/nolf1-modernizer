@@ -11,6 +11,7 @@
 extern CGameClientShell* g_pGameClientShell;
 
 extern VarTrack g_vtPlayerName;
+extern const char* VRNetPlayerName();
 
 #define TERMSTRING(str) if (str) { g_pLTClient->FreeString(str); str = NULL; }
 void JoinLANCallBack(LTBOOL bReturn, void *pData);
@@ -406,7 +407,7 @@ LTBOOL CFolderJoinLAN::DoJoinGame(CString sAddress)
 	// Setup our client...
 
 	clientData.m_dwTeam = (uint32)GetConsoleInt("NetPlayerTeam",0);
-	SAFE_STRCPY(clientData.m_sName,g_vtPlayerName.GetStr());
+	SAFE_STRCPY(clientData.m_sName,VRNetPlayerName());
 
 	req.m_pClientData = &clientData;
 	req.m_ClientDataLen = sizeof( clientData );

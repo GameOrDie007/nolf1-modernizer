@@ -155,6 +155,11 @@ public:
 	// when a number changes. LTNULL before the HUD art is loaded.
 	HSURFACE	VRWristSurface(int* pnW, int* pnH, bool bAmmoRow = true, bool bCuff = false);
 	HSURFACE	VRGunAmmoSurface(int* pnW, int* pnH, bool bCuff = false);
+	// THE CUFF'S FACE (the house wrist HUD, on her glove's cuff): the big number and the small
+	// one under it with its icon, in the HUD's font. nRole 0 the off hand (health, armor),
+	// 1 the gun hand (the clip, what is left). *pnBar the ring's share, per mille (-1 none);
+	// *pbEmpty a gun with an empty clip. LTNULL: nothing to show on that cuff.
+	HSURFACE	VRCuffSurface(int nRole, int* pnW, int* pnH, int* pnBar, bool* pbEmpty);
 protected:
 	void		VRNoteReticle(HOBJECT hObj, uint32 dwUsrFlags, LTFLOAT fDistAway);
 	HOBJECT		m_hVRRetObj;
@@ -174,6 +179,13 @@ protected:
 	void		DrawScuba(HSURFACE hScreen, int nLeft, int nTop, int nRight, int nBottom);
 	void		DrawSunglass(HSURFACE hScreen, int nLeft, int nTop, int nRight, int nBottom);
     void        DrawObjectives(HSURFACE hScreen);
+	// The objectives list from (x, y), nWidth wide, into hDst; with no hDst it
+	// only measures. Returns the y below the last line.
+	int			DrawObjectivesAt(HSURFACE hDst, int x, int y, int nWidth, LTBOOL bShadow);
+	// IN THE HEADSET the list is a panel standing in the room where the player
+	// looked when the key went down, not pinned to the view (VRObjPanel 0 = the
+	// old flat list). True when the panel is up this frame.
+	bool		VRPlaceObjectives();
 
 	void		UpdatePlayerHealth();
 	void		UpdatePlayerAmmo();
@@ -281,6 +293,15 @@ protected:
 	char		m_szVRWrist[48];
 	HSURFACE	m_hVRGunAmmo;		// the ammo on the gun (VRGunAmmoSurface)
 	char		m_szVRGunAmmo[32];
+	HSURFACE	m_hVRCuff[2];		// the cuffs' faces (VRCuffSurface), by role
+	char		m_szVRCuff[2][48];
+	HSURFACE	m_hVRCuffScratch;	// the small number, drawn full size before it is shrunk
+	HSURFACE	m_hVRObj;			// the objectives panel (VRPlaceObjectives)
+	int			m_nVRObjW, m_nVRObjH;
+	char		m_szVRObjKey[160];	// what is on it: redrawn only when this changes
+	bool		m_bVRObjUp;			// placed this frame
+	float		m_fVRObjCentre[3];	// where it stands in the room (tracking space, metres)
+	float		m_fVRObjToward[3];	// level, from the panel to the player
 	HSURFACE	m_hAmmoFull;
 	HSURFACE	m_hAmmoEmpty;
     LTIntPt      m_AmmoSz;

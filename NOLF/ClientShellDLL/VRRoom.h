@@ -31,6 +31,14 @@ namespace VRRoom
 
 	// The view through a wall: 0 clear .. 1 black, from the body's eye point
 	// to the eye that has gone on with the head (world units). Draws the fade.
+	// THE COMFORT VIGNETTE (VRVignette: 0 off, the default; 1 light; 2 strong).
+	// The edges of the view darken while the move stick moves, the turn stick
+	// turns smoothly, or a snap turn happens: in within about 0.1 s, out over
+	// about half a second. Rings of angles round the head's forward axis, drawn
+	// far off and over everything, so each eye sees them through its own
+	// projection. bPlaying false (a cutscene, third person) lets it fade out.
+	void	Vignette(const LTVector& vEye, const LTRotation& rView, bool bPlaying);
+
 	float	WallFade(const LTVector& vBodyEye, const LTVector& vEye, HOBJECT hIgnore);
 }
 

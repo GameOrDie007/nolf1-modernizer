@@ -14,6 +14,9 @@
 #include "VRShared.h"
 #include "PlayerStats.h"
 #include "VRLog.h"
+#include "VRPhysical.h"
+#include "VRServices.h"
+#include "VRPrims.h"
 #include "WeaponMgr.h"
 #include <stdio.h>
 #include "GameClientShell.h"
@@ -261,6 +264,14 @@ CPlayerStats::CPlayerStats()
     m_szVRWrist[0] = 0;
 	m_hVRGunAmmo = LTNULL;
 	m_szVRGunAmmo[0] = 0;
+	m_hVRCuff[0] = m_hVRCuff[1] = LTNULL;
+	m_szVRCuff[0][0] = m_szVRCuff[1][0] = 0;
+	m_hVRCuffScratch = LTNULL;
+	m_hVRObj = LTNULL;
+	m_nVRObjW = m_nVRObjH = 0;
+	m_szVRObjKey[0] = 0;
+	m_bVRObjUp = false;
+	for (int nObjA = 0; nObjA < 3; ++nObjA) m_fVRObjCentre[nObjA] = m_fVRObjToward[nObjA] = 0.0f;
     m_hAmmoFull = LTNULL;
     m_hAmmoEmpty = LTNULL;
 	m_AmmoSz = nullPt;
@@ -714,10 +725,15 @@ void CPlayerStats::Draw(LTBOOL bShowStats)
 
 	// Hide status readout (VR Options): health, armor and ammo are on her hand.
 	if (GetConsoleInt("VRHudHide", 0) > 0) bShowStats = LTFALSE;
+	// With the wrist display on, the cuffs carry health, armor, the clip and the
+	// ammo type, so the game's own readout (and its ammo icon, which floated in
+	// the view beside them) is not drawn twice. The damage icons and the air
+	// meter have nowhere else to go and stay.
+	if (VRShared::IsLive() && GetConsoleFloat("VRWristHud", 1.0f) > 0.0f) bShowStats = LTFALSE;
 
 	DrawPlayerStats(hScreen, 0, 0, nWidth, nHeight, bShowStats);
 
-	if (m_bObjVisible)
+	if (m_bObjVisible && !m_bVRObjUp)
 		DrawObjectives(hScreen);
 }
 
@@ -814,6 +830,8 @@ void CPlayerStats::Update()
 
 	extern bool g_bVRMissionHeld;	// the same key on a controller (GameClientShell.cpp)
 	m_bObjVisible = ((g_pLTClient->IsCommandOn(COMMAND_ID_MISSION) || g_bVRMissionHeld) && g_pInterfaceMgr->GetGameState() == GS_PLAYING);
+	// In the headset: the panel in the room, placed here, before the frame's models are published.
+	VRPlaceObjectives();
 
 }
 
@@ -1327,7 +1345,10 @@ void CPlayerStats::UpdateObjectives(uint8 nType, uint8 nTeam, uint32 dwId)
 		{
 
 			if (m_Objectives.Add(dwId))
+			{
                 m_bObjAdded = LTTRUE;
+				VRServices::NoteObjective();	// an autosave soon (VRServices.h)
+			}
 		}
 		break;
 
@@ -1343,6 +1364,7 @@ void CPlayerStats::UpdateObjectives(uint8 nType, uint8 nTeam, uint32 dwId)
 		{
 			m_bObjCompleted = m_Objectives.Add(dwId);
 			m_bObjCompleted |= m_CompletedObjectives.Add(dwId);
+			if (m_bObjCompleted) VRServices::NoteObjective();
 
 		}
 		break;
@@ -1512,6 +1534,37 @@ void CPlayerStats::DrawPlayerStats(HSURFACE hScreen, int nLeft, int nTop, int nR
     HLTCOLOR hTransColor = LTNULL;
 
 	eOverlayMask eCurrMask = g_pInterfaceMgr->GetCurrentOverlay();
+
+	// SHOW STATS (VR Options > Graphics): the frame rate over the last second,
+	// the frames that took more than one and a half of the game's frame (each
+	// one a frame the headset had to make up), the size of one eye, and the
+	// headset's own rate. Near the top of the view, where the HUD box is.
+	if (VRShared::IsLive() && GetConsoleInt("VRShowStats", 0) > 0)
+	{
+		static DWORD s_dwStart = 0;
+		static int s_nFrames = 0, s_nMissed = 0, s_nShowFrames = 0, s_nShowMissed = 0;
+		const DWORD dwNow = GetTickCount();
+		if (!s_dwStart) s_dwStart = dwNow;
+		const VRSharedState& vs = VRShared::State();
+		float fTarget = GetConsoleFloat("VRFramerate", 90.0f);
+		const float fHz = vs.fDisplayHz;
+		if ((GetConsoleInt("VRMatchRefresh", 0) > 0 || GetConsoleFloat("VRRefreshHz", 0.0f) > 95.0f) && fHz > fTarget && fHz < 400.0f)
+			fTarget = fHz / ceilf(fHz / 110.0f);
+		const float fFrame = g_pLTClient->GetFrameTime();
+		++s_nFrames;
+		if (fTarget > 1.0f && fFrame > 1.5f / fTarget) ++s_nMissed;
+		if (dwNow - s_dwStart >= 1000)
+		{
+			s_nShowFrames = (int)(s_nFrames * 1000.0f / (float)(dwNow - s_dwStart) + 0.5f);
+			s_nShowMissed = s_nMissed;
+			s_nFrames = s_nMissed = 0; s_dwStart = dwNow;
+		}
+		char szStr[160];
+		sprintf(szStr, "%d fps   missed %d   eye %ux%u   headset %.0f Hz",
+			s_nShowFrames, s_nShowMissed, vs.nEyeTexW / 2, vs.nEyeTexH, fHz);
+		g_pInterfaceResMgr->GetMediumFont()->Draw(szStr, hScreen, nLeft + nScreenWidth / 2, nTop + nScreenHeight / 4,
+			LTF_JUSTIFY_CENTER, SETRGB(255, 255, 255));
+	}
 
 	// Draw the framerate
 	if (g_vtShowFPS.GetFloat())
@@ -2880,6 +2933,19 @@ void CPlayerStats::DestroyAmmoSurfaces()
 	if (m_hVRGunAmmo)
 		g_pLTClient->DeleteSurface(m_hVRGunAmmo);
 	m_hVRGunAmmo = LTNULL;
+	for (int nCuff = 0; nCuff < 2; ++nCuff)
+	{
+		if (m_hVRCuff[nCuff]) g_pLTClient->DeleteSurface(m_hVRCuff[nCuff]);
+		m_hVRCuff[nCuff] = LTNULL;
+		m_szVRCuff[nCuff][0] = 0;
+	}
+	if (m_hVRCuffScratch) g_pLTClient->DeleteSurface(m_hVRCuffScratch);
+	m_hVRCuffScratch = LTNULL;
+	if (m_hVRObj) g_pLTClient->DeleteSurface(m_hVRObj);
+	m_hVRObj = LTNULL;
+	m_nVRObjW = m_nVRObjH = 0;
+	m_szVRObjKey[0] = 0;
+	m_bVRObjUp = false;
 
 	if (m_hAmmoFull)
         g_pLTClient->DeleteSurface (m_hAmmoFull);
@@ -4211,46 +4277,43 @@ void CPlayerStats::DrawObjectives(HSURFACE hScreen)
 
 	float xRatio = g_pInterfaceResMgr->GetXRatio();
 	float yRatio = g_pInterfaceResMgr->GetYRatio();
+
+   	int nWidth = (int)(xRatio * (float)(g_rcObjectives.right - g_rcObjectives.left));
+
+	m_ObjectivePos.x = (int)(xRatio * (float)g_rcObjectives.left);
+	m_ObjectivePos.y = (int)(yRatio * (float)g_rcObjectives.top);
+
+	DrawObjectivesAt(hScreen, m_ObjectivePos.x, m_ObjectivePos.y, nWidth, LTTRUE);
+}
+
+int CPlayerStats::DrawObjectivesAt(HSURFACE hScreen, int x, int y, int nWidth, LTBOOL bScreen)
+{
 	int nTeam = 0;
 	HLTCOLOR hTeamColor = LTNULL;
 
 	if (g_pGameClientShell->GetGameType() == COOPERATIVE_ASSAULT)
 	{
 		CLIENT_INFO* pInfo = g_pInterfaceMgr->GetClientInfoMgr()->GetLocalClient();
-		if (!pInfo) return;
+		if (!pInfo) return y;
 		TEAM_INFO* pTeam = g_pInterfaceMgr->GetClientInfoMgr()->GetTeam(pInfo->team);
-
-		if (pInfo->team == 1)
-		{
-			nTeam = IDS_PLAYER_UNITY;
-			hTeamColor = pTeam->hColor;
-		}
-		else
-		{
-			nTeam = IDS_PLAYER_HARM;
-			hTeamColor = pTeam->hColor;
-		}
+		nTeam = (pInfo->team == 1) ? IDS_PLAYER_UNITY : IDS_PLAYER_HARM;
+		hTeamColor = pTeam->hColor;
 	}
 
-   	int nWidth = (int)(xRatio * (float)(g_rcObjectives.right - g_rcObjectives.left));
-	int nHeight = (int)(yRatio * (float)(g_rcObjectives.bottom - g_rcObjectives.top));
-
-
-	m_ObjectivePos.x = (int)(xRatio * (float)g_rcObjectives.left);
-	m_ObjectivePos.y = (int)(yRatio * (float)g_rcObjectives.top);
-
+	const int nTop = y;
 	int nTextWidth = nWidth - g_ObjTextOffset.x;
-	int x = m_ObjectivePos.x;
-	int y = m_ObjectivePos.y;
 
 	if (nTeam)
 	{
-		LTRect rcBanner(x,y,x+nWidth,y+g_pObjForeFont->GetHeight());
-		g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
+		if (hScreen)
+		{
+			LTRect rcBanner(x,y,x+nWidth,y+g_pObjForeFont->GetHeight());
+			g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
 
-		HSTRING hTeam = g_pLTClient->FormatString(nTeam);
-		g_pObjForeFont->Draw(hTeam,hScreen,x+nWidth/2,y,LTF_JUSTIFY_CENTER,kWhite);
-		g_pLTClient->FreeString(hTeam);
+			HSTRING hTeam = g_pLTClient->FormatString(nTeam);
+			g_pObjForeFont->Draw(hTeam,hScreen,x+nWidth/2,y,LTF_JUSTIFY_CENTER,kWhite);
+			g_pLTClient->FreeString(hTeam);
+		}
 		y += g_pObjForeFont->GetHeight();
 	}
 
@@ -4273,25 +4336,38 @@ void CPlayerStats::DrawObjectives(HSURFACE hScreen)
 		}
 
 
-		g_pLTClient->SetOptimized2DBlend(LTSURFACEBLEND_MASK);
-        g_pLTClient->DrawSurfaceToSurface(hScreen, hCheck, LTNULL, x + 2, y + g_nObjBmpOffset + 2);
+		if (hScreen && hCheck)
+		{
+			if (bScreen)
+			{
+				g_pLTClient->SetOptimized2DBlend(LTSURFACEBLEND_MASK);
+				g_pLTClient->DrawSurfaceToSurface(hScreen, hCheck, LTNULL, x + 2, y + g_nObjBmpOffset + 2);
 
-		g_pLTClient->SetOptimized2DBlend(LTSURFACEBLEND_MASKADD);
-		g_pLTClient->SetOptimized2DColor(hColor);
-        g_pLTClient->DrawSurfaceToSurface(hScreen, hCheck, LTNULL, x, y + g_nObjBmpOffset);
+				g_pLTClient->SetOptimized2DBlend(LTSURFACEBLEND_MASKADD);
+				g_pLTClient->SetOptimized2DColor(hColor);
+				g_pLTClient->DrawSurfaceToSurface(hScreen, hCheck, LTNULL, x, y + g_nObjBmpOffset);
 
-		g_pLTClient->SetOptimized2DColor(kWhite);
-		g_pLTClient->SetOptimized2DBlend(LTSURFACEBLEND_ALPHA);
-
-
+				g_pLTClient->SetOptimized2DColor(kWhite);
+				g_pLTClient->SetOptimized2DBlend(LTSURFACEBLEND_ALPHA);
+			}
+			else
+			{
+				// Into a panel of our own: the box keyed on its black, as the
+				// wrist's icons are drawn; the blend modes are the screen's.
+				g_pLTClient->DrawSurfaceToSurfaceTransparent(hScreen, hCheck, LTNULL, x, y + g_nObjBmpOffset, kBlack);
+			}
+		}
 
 		HSTRING hTxt = g_pLTClient->FormatString(objID);
 
 		LTIntPt txtSz = g_pObjForeFont->GetTextExtentsFormat(hTxt,nTextWidth);
 		//using different fore and back fonts can cause problems when word-wrapping
 		//safer to use the same font for both front aand back
-		g_pObjForeFont->DrawFormat(hTxt,hScreen,x+g_ObjTextOffset.x+1,y+g_ObjTextOffset.y+1,nTextWidth,kBlack);
-		g_pObjForeFont->DrawFormat(hTxt,hScreen,x+g_ObjTextOffset.x,y+g_ObjTextOffset.y,nTextWidth,hColor);
+		if (hScreen)
+		{
+			g_pObjForeFont->DrawFormat(hTxt,hScreen,x+g_ObjTextOffset.x+1,y+g_ObjTextOffset.y+1,nTextWidth,kBlack);
+			g_pObjForeFont->DrawFormat(hTxt,hScreen,x+g_ObjTextOffset.x,y+g_ObjTextOffset.y,nTextWidth,hColor);
+		}
 		y += Max((int)g_dwObjHeight,txtSz.y);
 		g_pLTClient->FreeString(hTxt);
 	}
@@ -4299,19 +4375,106 @@ void CPlayerStats::DrawObjectives(HSURFACE hScreen)
 	if (nTeam)
 	{
 		y += 16;
-		int iy = m_ObjectivePos.y;
-		LTRect rcBanner(x,iy,x+2,y);
-		g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
+		if (hScreen)
+		{
+			int iy = nTop;
+			LTRect rcBanner(x,iy,x+2,y);
+			g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
 
-		rcBanner = LTRect(x+nWidth-2,iy,x+nWidth,y);
-		g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
+			rcBanner = LTRect(x+nWidth-2,iy,x+nWidth,y);
+			g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
 
-		rcBanner = LTRect(x,y-2,x+nWidth,y);
-		g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
-
+			rcBanner = LTRect(x,y-2,x+nWidth,y);
+			g_pOptimizedRenderer->FillRect(hScreen,&rcBanner,hTeamColor);
+		}
 	}
 
+	return y;
+}
 
+// IN THE HEADSET THE OBJECTIVES STAND IN THE ROOM. Drawn as a 2D overlay the
+// list was fixed to the view, so turning the head to read the end of a line
+// carried the line away with it. Here it is drawn into a panel of its own and
+// put where the player was looking when the key went down: level with the
+// eyes less a little (VRObjDrop, 0.08 m), VRObjDist (0.8 m) out, facing them,
+// and left there in the room until the key comes up. Its size follows the
+// font: a line of text VRObjTextCm (2.0 cm) tall, about 1.4 degrees at that
+// distance, the panel some 56 cm wide. Drawn over the world (not cut by a wall the player stands against).
+bool CPlayerStats::VRPlaceObjectives()
+{
+	const bool bWasUp = m_bVRObjUp;
+	m_bVRObjUp = false;
+	if (!m_bObjVisible || !VRShared::IsLive() || GetConsoleFloat("VRObjPanel", 1.0f) <= 0.0f) return false;
+	if (m_Objectives.nNumObjectives < 1 || !g_pObjForeFont) return false;
+
+	// WHAT IS ON IT, so the panel is drawn again only when a line or a tick changes.
+	char szKey[sizeof(m_szVRObjKey)];
+	int nKey = sprintf(szKey, "%d:", (int)g_pGameClientShell->GetGameType());
+	for (int i = 0; i < m_Objectives.nNumObjectives && nKey < (int)sizeof(szKey) - 16; ++i)
+	{
+		int nIndex;
+		nKey += sprintf(szKey + nKey, "%lu%c", (unsigned long)m_Objectives.dwObjectives[i],
+						m_CompletedObjectives.Have(m_Objectives.dwObjectives[i], nIndex) ? '+' : '-');
+	}
+	if (!m_hVRObj || strcmp(szKey, m_szVRObjKey) != 0)
+	{
+		// Measured from the font, not the screen: the headset's 2D screen is far wider
+		// than the layout was made for, and the font does not grow with it. About
+		// VRObjChars (26) font heights to a line, about fifty letters.
+		const int nFontH = (int)g_pObjForeFont->GetHeight();
+		const int nPad = (nFontH > 8) ? nFontH : 8;
+		const int nListW = (int)(GetConsoleFloat("VRObjChars", 26.0f) * (float)(nFontH > 8 ? nFontH : 8)) + g_ObjTextOffset.x;
+		const int nW = nListW + 2 * nPad;
+		const int nH = (DrawObjectivesAt(LTNULL, 0, 0, nListW, LTFALSE) + 2 * nPad + 3) & ~3;
+		if (nListW < 64 || nH <= 2 * nPad) return false;
+		if (m_hVRObj && (m_nVRObjW != nW || m_nVRObjH != nH)) { g_pLTClient->DeleteSurface(m_hVRObj); m_hVRObj = LTNULL; }
+		if (!m_hVRObj) m_hVRObj = g_pLTClient->CreateSurface(nW, nH);
+		if (!m_hVRObj) return false;
+		m_nVRObjW = nW; m_nVRObjH = nH;
+		LTRect rcAll(0, 0, nW, nH);
+		g_pOptimizedRenderer->FillRect(m_hVRObj, &rcAll, SETRGB(14, 16, 26));
+		// a thin rule round the edge in the house orange
+		const HLTCOLOR hEdge = SETRGB(243, 144, 33);
+		LTRect rc(0, 0, nW, 2);          g_pOptimizedRenderer->FillRect(m_hVRObj, &rc, hEdge);
+		rc = LTRect(0, nH - 2, nW, nH);  g_pOptimizedRenderer->FillRect(m_hVRObj, &rc, hEdge);
+		rc = LTRect(0, 0, 2, nH);        g_pOptimizedRenderer->FillRect(m_hVRObj, &rc, hEdge);
+		rc = LTRect(nW - 2, 0, nW, nH);  g_pOptimizedRenderer->FillRect(m_hVRObj, &rc, hEdge);
+		DrawObjectivesAt(m_hVRObj, nPad, nPad, nListW, LTFALSE);
+		strcpy(m_szVRObjKey, szKey);
+		VRLog::Msg("VRObjectives: panel %dx%d drawn (%d objectives)", nW, nH, (int)m_Objectives.nNumObjectives);
+	}
+
+	// WHERE IT STANDS: set once as the key goes down, from the head's place and
+	// the way it faces; the head moving after that reads it, not carries it.
+	const VRSharedState& st = VRShared::State();
+	const float fDist = GetConsoleFloat("VRObjDist", 0.8f);
+	if (!bWasUp)
+	{
+		const float y = st.fHeadYawDeg * 0.01745329f;
+		m_fVRObjToward[0] = (float)sin(y); m_fVRObjToward[1] = 0.0f; m_fVRObjToward[2] = (float)cos(y);
+		m_fVRObjCentre[0] = st.fHeadPosX - m_fVRObjToward[0] * fDist;
+		m_fVRObjCentre[1] = st.fHeadPosY - GetConsoleFloat("VRObjDrop", 0.08f);
+		m_fVRObjCentre[2] = st.fHeadPosZ - m_fVRObjToward[2] * fDist;
+		VRLog::Msg("VRObjectives: up, %.2f m in front at yaw %.0f", fDist, st.fHeadYawDeg);
+	}
+	LTVector vC;
+	if (!VRPhysical::RoomToWorld(m_fVRObjCentre, vC)) return false;
+	// the player's right, looking along -toward with the room's up: (up x toward)
+	const float fAcross[3] = { m_fVRObjToward[2], 0.0f, -m_fVRObjToward[0] };
+	const float fUp[3] = { 0.0f, 1.0f, 0.0f };
+	const LTVector vAcross = VRPhysical::RoomDirToWorld(fAcross);
+	const LTVector vUp = VRPhysical::RoomDirToWorld(fUp);
+	const float fWorld = 58.75f;		// world units per metre, as the hands and the wheel are placed
+	const int nFontH = (int)g_pObjForeFont->GetHeight();
+	const float fPerPixel = 0.01f * GetConsoleFloat("VRObjTextCm", 2.0f) / (float)(nFontH > 8 ? nFontH : 8);
+	const float fW = fPerPixel * (float)m_nVRObjW * fWorld;
+	const float fH = fPerPixel * (float)m_nVRObjH * fWorld;
+	const float sx[4] = { -0.5f, 0.5f, 0.5f, -0.5f }, sy[4] = { 0.5f, 0.5f, -0.5f, -0.5f };
+	LTVector vQ[4];
+	for (int k = 0; k < 4; ++k) vQ[k] = vC + vAcross * (sx[k] * fW) + vUp * (sy[k] * fH);
+	VRPrims_SetSurfaceQuad(m_hVRObj, vQ, 0.94f, true);
+	m_bVRObjUp = true;
+	return true;
 }
 
 // ----------------------------------------------------------------------- //
@@ -4912,4 +5075,152 @@ HSURFACE CPlayerStats::VRGunAmmoSurface(int* pnW, int* pnH, bool bCuff)
 	if (pnW) *pnW = nW;
 	if (pnH) *pnH = nH;
 	return m_hVRGunAmmo;
+}
+
+
+// ----------------------------------------------------------------------- //
+//
+//	ROUTINE:	CPlayerStats::VRCuffSurface()
+//
+//	PURPOSE:	THE CUFF'S FACE, the house wrist HUD (VRHands.cpp lays it on
+//				her glove's cuff inside the ring it draws). The game's HUD font:
+//				the big number in the middle of the face, the small one under it
+//				at 60% of the size with its icon. Off hand: health big, armor
+//				small. Gun hand: the clip big, what is left small. Redrawn only
+//				when a number changes.
+//
+// ----------------------------------------------------------------------- //
+
+HSURFACE CPlayerStats::VRCuffSurface(int nRole, int* pnW, int* pnH, int* pnBar, bool* pbEmpty)
+{
+	if (pnBar) *pnBar = -1;
+	if (pbEmpty) *pbEmpty = false;
+	if (nRole < 0 || nRole > 1 || !g_pForeFont || !g_pLTClient || !g_pOptimizedRenderer) return LTNULL;
+
+	int nBig = -1, nSmall = -1, nBar = -1;
+	bool bEmpty = false;
+	HSURFACE hSmallIcon = LTNULL;
+	if (nRole == 0)
+	{
+		nBig = (int)m_nHealth;
+		nSmall = (int)m_nArmor;
+		hSmallIcon = m_hArmorIcon;
+		if (m_nMaxHealth > 0) nBar = (int)(1000u * (m_nHealth > m_nMaxHealth ? m_nMaxHealth : m_nHealth) / m_nMaxHealth);
+	}
+	else
+	{
+		CWeaponModel* pWM = g_pGameClientShell ? g_pGameClientShell->GetWeaponModel() : LTNULL;
+		WEAPON* pW = (pWM && g_pWeaponMgr) ? g_pWeaponMgr->GetWeapon(m_nCurrentWeapon) : LTNULL;
+		if (!pW || !pWM || pW->bInfiniteAmmo || !m_pnAmmo || m_nCurrentAmmo >= g_pWeaponMgr->GetNumAmmoTypes())
+			return LTNULL;		// fists, the gadgets that never run out: the plain cuff
+		const int nTotal = m_pnAmmo[m_nCurrentAmmo];
+		if (pW->nShotsPerClip > 1)
+		{
+			const int nClip = pWM->GetAmmoInClip();
+			nBig = nClip < 0 ? 0 : nClip;
+			nSmall = nTotal - nBig < 0 ? 0 : nTotal - nBig;
+			nBar = 1000 * (nBig > pW->nShotsPerClip ? pW->nShotsPerClip : nBig) / pW->nShotsPerClip;
+			bEmpty = nBig <= 0;
+		}
+		else
+		{
+			nBig = nTotal < 0 ? 0 : nTotal;		// one at a time: just how many
+			nBar = nBig > 0 ? 1000 : 0;
+			bEmpty = nBig <= 0;
+		}
+		hSmallIcon = m_hAmmoIcon;
+	}
+
+	// The face, 4:3. The big number is the font at its own size, a little under half the
+	// face's height; the small row under it is drawn full size and shrunk to 60%.
+	const int nFH = (int)g_pForeFont->GetHeight();
+	const int nSmallH = (nFH + 4) * 6 / 10;
+	const int nH = 4 + nFH + 4 + nSmallH + 6;
+	const int nW = nH * 4 / 3;
+
+	char szKey[48];
+	sprintf(szKey, "%d|%d|%d|%dx%d", nBig, nSmall, bEmpty ? 1 : 0, nW, nH);
+	if (pnBar) *pnBar = nBar;
+	if (pbEmpty) *pbEmpty = bEmpty;
+	if (m_hVRCuff[nRole] && !strcmp(szKey, m_szVRCuff[nRole]))
+	{
+		if (pnW) *pnW = nW;
+		if (pnH) *pnH = nH;
+		return m_hVRCuff[nRole];
+	}
+	uint32 nOldW = 0, nOldH = 0;
+	if (m_hVRCuff[nRole]) g_pLTClient->GetSurfaceDims(m_hVRCuff[nRole], &nOldW, &nOldH);
+	if (!m_hVRCuff[nRole] || (int)nOldW != nW || (int)nOldH != nH)
+	{
+		if (m_hVRCuff[nRole]) g_pLTClient->DeleteSurface(m_hVRCuff[nRole]);
+		m_hVRCuff[nRole] = g_pLTClient->CreateSurface(nW, nH);
+		if (!m_hVRCuff[nRole]) return LTNULL;
+	}
+	HSURFACE hS = m_hVRCuff[nRole];
+	// Black like the cuff's disc, so the face's edges vanish into it and only the numbers
+	// show (the font's own glyph cells are black too). A dry gun's face is the red disc's.
+	LTRect rcAll(0, 0, nW, nH);
+	g_pOptimizedRenderer->FillRect(hS, &rcAll, bEmpty ? SETRGB(150, 20, 15) : SETRGB(0, 0, 0));
+	LTRect rcIn(0, 0, nW, nH);
+	if (bEmpty) g_pOptimizedRenderer->FillRect(hS, &rcIn, SETRGB(150, 20, 15));
+	const HLTCOLOR hTint = (nRole == 0) ? hHealthTint : hAmmoTint;
+	char sz[16];
+	sprintf(sz, "%d", nBig);
+	g_pForeFont->Draw(sz, hS, nW / 2 + 1, 5, LTF_JUSTIFY_CENTER, SETRGB(8, 8, 8));
+	g_pForeFont->Draw(sz, hS, nW / 2, 4, LTF_JUSTIFY_CENTER, hTint ? hTint : kWhite);
+
+	if (nSmall >= 0)
+	{
+		// The small row: drawn at the font's size on a scratch surface, then shrunk under the big one.
+		sprintf(sz, "%d", nSmall);
+		const int nSW = 4 * nFH, nSH = nFH + 4;
+		uint32 sw = 0, sh = 0;
+		if (m_hVRCuffScratch) g_pLTClient->GetSurfaceDims(m_hVRCuffScratch, &sw, &sh);
+		if (!m_hVRCuffScratch || (int)sw != nSW || (int)sh != nSH)
+		{
+			if (m_hVRCuffScratch) g_pLTClient->DeleteSurface(m_hVRCuffScratch);
+			m_hVRCuffScratch = g_pLTClient->CreateSurface(nSW, nSH);
+		}
+		if (m_hVRCuffScratch)
+		{
+			LTRect rcS(0, 0, nSW, nSH);
+			g_pOptimizedRenderer->FillRect(m_hVRCuffScratch, &rcS, bEmpty ? SETRGB(150, 20, 15) : SETRGB(0, 0, 0));
+			// the icon, then the number, and how wide that came out
+			int x = 2;
+			if (hSmallIcon)
+			{
+				uint32 nIW = 0, nIH = 0;
+				g_pLTClient->GetSurfaceDims(hSmallIcon, &nIW, &nIH);
+				if (nIW && nIH)
+				{
+					LTRect rcSrc(0, 0, (int)nIW, (int)nIH);
+					LTRect rcDst(x, 2, x + nFH, 2 + nFH);
+					g_pLTClient->ScaleSurfaceToSurfaceTransparent(m_hVRCuffScratch, hSmallIcon, &rcDst, &rcSrc, kTransBlack);
+					x += nFH + 4;
+				}
+			}
+			int nTextW = (int)strlen(sz) * nFH * 6 / 10;
+			HSTRING hStr = g_pLTClient->CreateString(sz);
+			if (hStr) { nTextW = g_pForeFont->GetTextExtents(hStr).x; g_pLTClient->FreeString(hStr); }
+			g_pForeFont->Draw(sz, m_hVRCuffScratch, x, 2, LTF_JUSTIFY_LEFT, hTint ? hTint : kWhite);
+			int nUsed = x + nTextW + 2;
+			if (nUsed > nSW) nUsed = nSW;
+			// shrunk to 60% and centred under the big number
+			const int nDW = nUsed * 6 / 10, nDH = nSH * 6 / 10;
+			const int y0 = 4 + nFH + 4;
+			LTRect rcSrc(0, 0, nUsed, nSH);
+			LTRect rcDst(nW / 2 - nDW / 2, y0, nW / 2 - nDW / 2 + nDW, y0 + nDH);
+			g_pLTClient->ScaleSurfaceToSurface(hS, m_hVRCuffScratch, &rcDst, &rcSrc);
+		}
+	}
+	strcpy(m_szVRCuff[nRole], szKey);
+	{
+		static int s_nSaid = 0;
+		if (s_nSaid++ < 30)
+			VRLog::Msg("VRCuff: %s face redrawn %dx%d (font %d px) - big %d, small %d, ring %d/1000%s",
+				nRole ? "gun hand's" : "off hand's", nW, nH, nFH, nBig, nSmall, nBar, bEmpty ? ", EMPTY" : "");
+	}
+	if (pnW) *pnW = nW;
+	if (pnH) *pnH = nH;
+	return hS;
 }

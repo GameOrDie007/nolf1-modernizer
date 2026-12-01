@@ -21,7 +21,8 @@ extern VarTrack g_vtVRMenuBigSubs;
 
 namespace
 {
-	const int kMaxSave = 10;
+	// 30 slots, up from the game's 10 (house standard 33); the page scrolls.
+	const int kMaxSave = 30;
 	const int CMD_OVERWRITE = FOLDER_CMD_CUSTOM+100;
 	const int CMD_EDIT_NAME = CMD_OVERWRITE+1;
 	int	 g_nSaveSlot = -1;

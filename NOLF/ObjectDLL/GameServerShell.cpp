@@ -29,6 +29,7 @@
 #include "GameBase.h"
 #include "MusicMgr.h"
 #include "Camera.h"
+#include "VRBots.h"
 
 #include "CRC32.h"
 
@@ -636,6 +637,8 @@ void CGameServerShell::PreStartWorld(LTBOOL bSwitchingWorlds)
 	m_charMgr.PreStartWorld();
 	g_DialogueWindow.Term();
 
+	VRBots_PreStartWorld();
+
 	// Tell the server app.
 	ServerAppPreStartWorld( );
 
@@ -666,6 +669,8 @@ void CGameServerShell::PostStartWorld()
 		g_pLTServer->CPrint("got ai reaction reset");
 		g_pCharacterMgr->ResetAIReactions();
 	}
+
+	VRBots_PostStartWorld();
 
 	// Tell the server app.
 	ServerAppPostStartWorld( );
@@ -785,16 +790,15 @@ void CGameServerShell::ProcessHandshake(HCLIENT hClient, HMESSAGEREAD hMessage)
 			uint32 nCShellCRC = CRC32::CalcRezFileCRC("cshell.dll");
 			nCShellCRC ^= nXORMask;
 			nClientCRC = g_pLTServer->ReadFromMessageDWord(hMessage);
+			// VR: A DIFFERENT CLIENT BUILD IS LET IN. This compared the player's whole
+			// cshell.dll with the server's own, so every client release would lock
+			// its players out of a server not rebuilt the same day (the first join
+			// to the always-on server was booted for exactly that). The handshake
+			// version above and the weapons file are what must match; a different
+			// client build is only logged.
 			if (nCShellCRC != nClientCRC)
 			{
-				g_pLTServer->CPrint("Handshake failed for '%s'!", pPlayer->GetNetName());
-				g_pLTServer->CPrint("  '%s' was booted due to an invalid client shell", 
-					pPlayer->GetNetName());
-
-				// They're cheating!!
-				g_pLTServer->KickClient(hClient, GAME_DISCON_BADCSHELL);
-
-				return;
+				g_pLTServer->CPrint("  '%s' plays a different client build - let in", pPlayer->GetNetName());
 			}
 
 			// Tell the client they passed the test...
@@ -2363,6 +2367,10 @@ void CGameServerShell::Update(LTFLOAT timeElapsed)
 
 	m_CmdMgr.Update();
 
+	// Multiplayer bots (VRBots.cpp); nothing in single player.
+
+	VRBots_Update();
+
 
 	// See if we should show our bounding box...
 	// Or trigger bounding boxes...Those are a little different a bit hacked in, but it's an easier way to see JUST triggers.
@@ -2421,7 +2429,9 @@ void CGameServerShell::Update(LTFLOAT timeElapsed)
 	// Copy and paste from GameClientShell's framerate limiter.
 	// Dedicated servers need this otherwise it'll run too fast!
 	// I could just move the limiter to server-side, but animations would be wonky on client-side.
-	if ((m_bLockFramerate && IsMultiplayerGame()))
+	// VR: not on the dedicated server (nolfds, m_bGameServHosted): it paces
+	// its own updates and sleeps between them, and this loop spun a core.
+	if ((m_bLockFramerate && IsMultiplayerGame() && !m_bGameServHosted))
 	{
 		// Limit our framerate so the game actually runs properly.
 		LARGE_INTEGER NewTime;
@@ -3264,6 +3274,20 @@ LTRESULT CGameServerShell::ServerAppMessageFn(char* sMsg, int nLen)
 			m_nCurLevel--;
 			StartNextMultiplayerLevel( );
 			break;
+		case SERVERSHELL_VRBOTS:
+		{
+			// Read by VRBots_Update (VRBots.cpp) once a second.
+			// "<bots> [verbose]": verbose 1 logs every bot's states and hunts.
+			int nBots = 0, nVerbose = 0;
+			memStream >> nBots >> nVerbose;
+			char szBots[16];
+			sprintf(szBots, "%d", nBots);
+			g_pLTServer->SetGameConVar((char*)"VRBots", szBots);
+			sprintf(szBots, "%d", nVerbose ? 1 : 0);
+			g_pLTServer->SetGameConVar((char*)"VRBotsVerbose", szBots);
+			g_pLTServer->CPrint("VRBots set to %d by the server app%s", nBots, nVerbose ? ", verbose" : "");
+		}
+		break;
 		// Invalid message.
 		default:
 			ASSERT( FALSE );

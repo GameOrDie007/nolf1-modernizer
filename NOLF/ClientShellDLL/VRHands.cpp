@@ -10,6 +10,7 @@
 #include "CMoveMgr.h"
 #include "CharacterFX.h"
 #include "ModelButeMgr.h"
+#include "VRWeaponVar.h"
 
 extern CGameClientShell* g_pGameClientShell;
 #include "gdh_hand.h"
@@ -18,8 +19,12 @@ extern CGameClientShell* g_pGameClientShell;
 #include <cmath>
 #include <cstring>
 #include <vector>
+#include <algorithm>
+#include <utility>
 
 extern ILTClient* g_pLTClient;
+bool VRTorchHeld();		// FlashLight.cpp: the drawn torch is in the off hand
+extern HOBJECT g_hVRTorchModel;	// FlashLight.cpp: the drawn torch's object while it is shown
 
 namespace
 {
@@ -43,12 +48,213 @@ namespace
 	// model's furthest point up the forearm) and a ring 12-25 mm in from it, whose centre
 	// against the end's gives the way the cuff faces. Found once from the model.
 	std::vector<uint32_t> g_Cap[2], g_Ring[2];
-	struct Cuff { LTVector c, n; float r; bool ok; };
+	struct Cuff { LTVector c, n; float r, rMax; bool ok; std::vector<LTVector> rim; };
 	Cuff g_Cuff[2];									// by physical side, this frame
-	struct CuffReq { HSURFACE h; int w, ht; float rgb[3]; };
-	CuffReq g_Req[2] = { { LTNULL, 0, 0, { 0, 0, 0 } }, { LTNULL, 0, 0, { 0, 0, 0 } } };	// by hand: 0 off, 1 gun
+	// What each cuff shows: its face, the disc's colour, the ring's share (per mille, -1 no
+	// ring) and the ring's colour.
+	struct CuffReq { HSURFACE h; int w, ht; float rgb[3]; int bar; float ring[3]; float dim[3]; };
+	CuffReq g_Req[2] = { { LTNULL, 0, 0, { 0, 0, 0 }, -1, { 0, 0, 0 }, { 0.16f, 0.16f, 0.18f } }, { LTNULL, 0, 0, { 0, 0, 0 }, -1, { 0, 0, 0 }, { 0.16f, 0.16f, 0.18f } } };	// by hand: 0 off, 1 gun
 	bool g_bCuffsFound = false;
 	double g_fLastTime = -1.0;
+
+	// THE CUFF'S OWN OUTLINE, not a circle: the end's points laid on the screen's plane
+	// (rt across, up), their convex hull, and its radius from the centre every
+	// 360/VRPRIM_SHAPE_N degrees (from rt toward up), in world units. False if the
+	// points do not make an outline round the centre.
+	bool CuffShape(const Cuff& cf, const LTVector& c, const LTVector& rt, const LTVector& up, float* pShape)
+	{
+		const size_t n = cf.rim.size();
+		if (n < 6) return false;
+		std::vector<std::pair<float, float> > p(n);
+		for (size_t i = 0; i < n; ++i)
+		{
+			const LTVector d = cf.rim[i] - c;
+			p[i] = std::make_pair(d.Dot(rt), d.Dot(up));
+		}
+		std::sort(p.begin(), p.end());
+		// Andrew's monotone chain
+		std::vector<std::pair<float, float> > hull(2 * n);
+		size_t k = 0;
+		auto Cross = [](const std::pair<float, float>& o, const std::pair<float, float>& a, const std::pair<float, float>& b)
+		{ return (a.first - o.first) * (b.second - o.second) - (a.second - o.second) * (b.first - o.first); };
+		for (size_t i = 0; i < n; ++i)
+		{
+			while (k >= 2 && Cross(hull[k - 2], hull[k - 1], p[i]) <= 0.0f) --k;
+			hull[k++] = p[i];
+		}
+		for (size_t i = n - 1, t = k + 1; i > 0; --i)
+		{
+			while (k >= t && Cross(hull[k - 2], hull[k - 1], p[i - 1]) <= 0.0f) --k;
+			hull[k++] = p[i - 1];
+		}
+		if (k < 4) return false;
+		hull.resize(k - 1);
+		const size_t m = hull.size();
+		// the hull's radius along each direction: where a ray from the centre leaves it
+		for (int s = 0; s < VRPRIM_SHAPE_N; ++s)
+		{
+			const float a = 6.2831853f * (float)s / (float)VRPRIM_SHAPE_N;
+			const float dx = cosf(a), dy = sinf(a);
+			float best = -1.0f;
+			for (size_t e = 0; e < m; ++e)
+			{
+				const std::pair<float, float>& A = hull[e];
+				const std::pair<float, float>& B = hull[(e + 1) % m];
+				const float ex = B.first - A.first, ey = B.second - A.second;
+				const float den = dx * ey - dy * ex;
+				if (fabsf(den) < 1.0e-9f) continue;
+				const float t = (A.first * ey - A.second * ex) / den;			// along the ray
+				const float u = (A.first * dy - A.second * dx) / den;			// along the edge
+				if (t > 0.0f && u >= -1.0e-4f && u <= 1.0001f && t > best) best = t;
+			}
+			if (best <= 0.0f) return false;		// the centre is not inside
+			pShape[s] = best;
+		}
+		return true;
+	}
+
+	// ---- HOLDS FROM THE HOLD EDITOR ------------------------------------------------------------
+	// gdh\nolf_grips.txt, one line an item:
+	//   hold <slug> <hold pose> <pulled: + for "<hold pose> Pull", - none> m0 .. m15
+	// m: our RIGHT hand's model space -> the controller's aim frame with its origin on the palm
+	// (OpenXR axes, metres, column-major). The left hand takes its mirror image.
+	struct Grip { char slug[48]; char hold[64]; char pull[64]; float m[16]; int nHold[2], nPull[2]; };
+	std::vector<Grip> g_Grips;
+	VarTrack g_vtHolds;			// VRHandsHolds		1 (default) the editor's holds, 0 the palm placement for everything
+
+	void LoadGrips()
+	{
+		g_Grips.clear();
+		FILE* f = fopen("gdh\\nolf_grips.txt", "rt");
+		if (!f) { VRLog::Msg("VRHands: no gdh\\nolf_grips.txt - every hand at the palm"); return; }
+		char ln[1024];
+		int nBad = 0;
+		while (fgets(ln, sizeof(ln), f))
+		{
+			Grip g;
+			memset(&g, 0, sizeof(g));
+			char kw[16] = "";
+			float* m = g.m;
+			const int n = sscanf(ln, "%15s %47s %63s %63s %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f", kw, g.slug, g.hold, g.pull,
+								 &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11],
+								 &m[12], &m[13], &m[14], &m[15]);
+			if (n < 1 || kw[0] == '#' || _stricmp(kw, "hold") != 0) continue;
+			if (n != 20) { ++nBad; continue; }
+			for (int s = 0; s < 2; ++s)
+			{
+				g.nHold[s] = g_Hand[s].FindPose(g.hold);
+				// "+" is the house name for the pulled pose, "<hold> Pull"; "-" none (the torch)
+				char szPull[80];
+				_snprintf(szPull, sizeof(szPull), "%s Pull", g.hold);
+				szPull[sizeof(szPull) - 1] = 0;
+				g.nPull[s] = !strcmp(g.pull, "+") ? g_Hand[s].FindPose(szPull)
+						   : strcmp(g.pull, "-") ? g_Hand[s].FindPose(g.pull) : -1;
+			}
+			if (g.nHold[0] < 0 || g.nHold[1] < 0)
+			{
+				VRLog::Msg("VRHands: hold %s - its pose %s is not in the hands, left out", g.slug, g.hold);
+				continue;
+			}
+			g_Grips.push_back(g);
+		}
+		fclose(f);
+		VRLog::Msg("VRHands: %u holds from the Hold Editor (gdh\\nolf_grips.txt)%s", (unsigned)g_Grips.size(),
+				   nBad ? " - some lines could not be read" : "");
+	}
+
+	const Grip* FindGrip(const char* pszSlug)
+	{
+		if (!pszSlug || !pszSlug[0]) return LTNULL;
+		for (size_t i = 0; i < g_Grips.size(); ++i)
+			if (!_stricmp(g_Grips[i].slug, pszSlug)) return &g_Grips[i];
+		return LTNULL;
+	}
+
+	// The hold this hand takes now (by role: 1 the gun hand round the gun out, 0 the off hand round the
+	// torch), or none. Never during a capture, which records the placement without one.
+	const Grip* HoldNow(int h, bool bGunOut)
+	{
+		if (!g_vtHolds.IsInitted() || g_vtHolds.GetFloat() <= 0.0f || g_Grips.empty()) return LTNULL;
+		if (GetConsoleFloat((char*)"VRHoldCapture", 0.0f) > 0.0f) return LTNULL;
+		if (h == 1)
+		{
+			if (!bGunOut || !g_pGameClientShell || !g_pGameClientShell->GetWeaponModel()) return LTNULL;
+			char sz[64] = "";
+			VRWeaponSlugForId(g_pGameClientShell->GetWeaponModel()->GetWeaponId(), sz, sizeof(sz));
+			return FindGrip(sz);
+		}
+		return VRTorchHeld() ? FindGrip("flashlight") : LTNULL;
+	}
+
+	// This frame's aim frame and hand placement by role, kept for the capture.
+	struct AimNow { LTVector P, vR, vU, vF; float fUnits; float palm[3]; gdh::Mat4 M; bool ok; };
+	AimNow g_Aim[2];
+
+	// ---- THE CAPTURE (debug builds) ------------------------------------------------------------
+	char g_szCapSlug[64] = "", g_szCapModel[128] = "", g_szCapSkin[128] = "";
+	int g_nCapRole = -1, g_nCapState = 0;
+
+	// A world point / direction in the role's aim frame (OpenXR axes, metres; points from the palm).
+	void ToAim(const AimNow& a, const LTVector& w, bool bPoint, float out[3])
+	{
+		const LTVector d = bPoint ? (w - a.P) : w;
+		out[0] =  d.Dot(a.vR) / a.fUnits;
+		out[1] =  d.Dot(a.vU) / a.fUnits;
+		out[2] = -d.Dot(a.vF) / a.fUnits;
+		if (bPoint) for (int k = 0; k < 3; ++k) out[k] -= a.palm[k];
+	}
+
+	bool WriteCapture(const VRModelFrame& f, int nInst, HOBJECT hObj, int h, int side)
+	{
+		const AimNow& a = g_Aim[h];
+		if (!a.ok || nInst < 0 || (uint32)nInst >= f.nCount || !hObj) return false;
+		const VRModelInst& mi = f.inst[nInst];
+		if (!mi.nNodeCount) return false;
+		CreateDirectoryA("holdcap", LTNULL);
+		char szPath[128];
+		_snprintf(szPath, sizeof(szPath), "holdcap\\%s.txt", g_szCapSlug);
+		szPath[sizeof(szPath) - 1] = 0;
+		FILE* o = fopen(szPath, "wt");
+		if (!o) return false;
+		fprintf(o, "nolf_holdcap 1\nitem %s\nrole %d side %d\nmodel %s\nskin %s\n", g_szCapSlug, h, side, g_szCapModel, g_szCapSkin);
+		fprintf(o, "palm %.6f %.6f %.6f\nunits %.4f\n", a.palm[0], a.palm[1], a.palm[2], a.fUnits);
+		fprintf(o, "scale %.6f %.6f %.6f\nhide %u\n", mi.fScale[0], mi.fScale[1], mi.fScale[2], (unsigned)mi.nHideMask);
+		// our hand as drawn now: model -> aim (column-major), its translation from the palm
+		gdh::Mat4 M = a.M;
+		for (int k = 0; k < 3; ++k) M.m[12 + k] -= a.palm[k];
+		fprintf(o, "hand_m");
+		for (int k = 0; k < 16; ++k) fprintf(o, " %.7f", M.m[k]);
+		fprintf(o, "\npose %u\n", (unsigned)g_Hand[side].local.size());
+		for (size_t b = 0; b < g_Hand[side].local.size(); ++b)
+		{
+			const gdh::BoneTR& t = g_Hand[side].local[b];
+			fprintf(o, "%.7f %.7f %.7f %.7f %.7f %.7f %.7f\n", t.pos.x, t.pos.y, t.pos.z, t.rot.x, t.rot.y, t.rot.z, t.rot.w);
+		}
+		// every node as drawn: rotation (with its scale) and position in the aim frame, row-major 3x4
+		fprintf(o, "nodes %u\n", (unsigned)mi.nNodeCount);
+		HMODELNODE hN = INVALID_MODEL_NODE, hNx = INVALID_MODEL_NODE;
+		for (uint32 n = 0; n < mi.nNodeCount; ++n)
+		{
+			char sz[64] = "?";
+			if (g_pLTClient->GetNextModelNode(hObj, hN, &hNx) == LT_OK)
+			{
+				hN = hNx;
+				g_pLTClient->GetModelNodeName(hObj, hN, sz, sizeof(sz));
+			}
+			const float* m = f.nodes[mi.nNodeFirst + n].m;
+			float col[3][3], t[3];
+			for (int c3 = 0; c3 < 3; ++c3) ToAim(a, LTVector(m[c3], m[4 + c3], m[8 + c3]), false, col[c3]);
+			ToAim(a, LTVector(m[3], m[7], m[11]), true, t);
+			fprintf(o, "%s", sz);
+			for (int r = 0; r < 3; ++r)
+				fprintf(o, " %.7f %.7f %.7f %.7f", col[0][r], col[1][r], col[2][r], t[r]);
+			fprintf(o, "\n");
+		}
+		fclose(o);
+		VRLog::Msg("VRHoldCapture: %s written (%u nodes, role %d, palm %.3f %.3f %.3f)", szPath, (unsigned)mi.nNodeCount, h,
+				   a.palm[0], a.palm[1], a.palm[2]);
+		return true;
+	}
 
 	// NOLF's names for the same six joints on a view weapon's right hand.
 	const char* const kGunPalm[6] = { "wristr", "thumbr1", "pointerr1", "middler1", "ringr1", "pinkyr1" };
@@ -74,6 +280,7 @@ namespace
 		g_vtHideGun.Init(g_pLTClient, (char*)"VRHandsHideGun", LTNULL, 1.0f);
 		g_vtOutfit.Init(g_pLTClient, (char*)"VRHandsOutfit", LTNULL, 6.0f);
 		g_vtTex.Init(g_pLTClient, (char*)"VRHandsGlove", (char*)"", 0.0f);
+		g_vtHolds.Init(g_pLTClient, (char*)"VRHandsHolds", LTNULL, 1.0f);
 	}
 
 	int BoneIndex(const gdh::Hand& h, const char* stem, char side)
@@ -134,6 +341,7 @@ namespace
 			VRLog::Msg("VRHands: %s cuff - %u vertices on its end, %u in the ring behind it",
 					   s ? "right" : "left", (unsigned)g_Cap[s].size(), (unsigned)g_Ring[s].size());
 		}
+		LoadGrips();
 		VRLog::Msg("VRHands: Cate's hands loaded (%u + %u triangles)",
 				   (unsigned)g_Hand[0].meshes[g_nMesh[0]].indices.size() / 3,
 				   (unsigned)g_Hand[1].meshes[g_nMesh[1]].indices.size() / 3);
@@ -241,9 +449,11 @@ namespace
 	// the fit of our hand on the palm.
 	// 0..1: how far the gun hand has turned to hold the gun (see PlaceAtController).
 	float g_fGunHold = 0.0f;
+	// ...and the off hand round the torch, the same way (VRTorchHoldTurn).
+	float g_fTorchHold = 0.0f;
 
 	bool PlaceAtController(int h, int side, const LTVector& vEye, const LTVector& vCamR,
-						   const LTVector& vCamU, const LTVector& vCamF, float fUnits, Place& p)
+						   const LTVector& vCamU, const LTVector& vCamF, float fUnits, Place& p, const Grip* pHold)
 	{
 		const VRSharedState& st = VRShared::State();
 		const VRHandState& hs = st.Hands[h];
@@ -275,7 +485,22 @@ namespace
 		a.x = g_vtAtX.GetFloat(); a.y = g_vtAtY.GetFloat(); a.z = g_vtAtZ.GetFloat();
 		a.pitch = g_vtAtPitch.GetFloat(); a.yaw = g_vtAtYaw.GetFloat(); a.roll = g_vtAtRoll.GetFloat();
 		gdh::Mat4 M = gdh::AttachMatrix(a, side == 0);
-		if (st.nGripValid[h])
+		float palm[3] = { 0.0f, 0.0f, 0.0f };
+		if (st.nGripValid[h]) for (int k = 0; k < 3; ++k) palm[k] = st.fAimToGrip[h][k];
+		if (pHold)
+		{
+			// THE EDITOR'S HOLD: from the palm, where the gun's placement starts too (the gun goes to
+			// the palm, VRGunAtPalm), so a controller whose palm sits elsewhere carries both alike.
+			// Authored on the right hand; the left takes the mirror image (x flipped on both sides).
+			for (int k = 0; k < 16; ++k)
+			{
+				const int r = k % 4, c4 = k / 4;
+				const float s = ((r == 0) != (c4 == 0)) && side == 0 ? -1.0f : 1.0f;
+				M.m[k] = pHold->m[k] * s;
+			}
+			for (int k = 0; k < 3; ++k) M.m[12 + k] += palm[k];
+		}
+		else if (st.nGripValid[h])
 		{
 			const float* g = st.fAimToGrip[h];
 			gdh::Quat q = gdh::Normalize({ g[3], g[4], g[5], g[6] });
@@ -285,13 +510,18 @@ namespace
 			// VRGunHoldTurn degrees toward the aim pose, over a moment, not in
 			// a frame. (All the way, the 60 degrees of a Quest 3, put the
 			// wrist above the slide.)
-			if (h == 1 && g_fGunHold > 0.0f && GetConsoleFloat((char*)"VRGunAtPalm", 1.0f) > 0.0f)
+			const bool bGunTurn = h == 1 && g_fGunHold > 0.0f && GetConsoleFloat((char*)"VRGunAtPalm", 1.0f) > 0.0f;
+			// THE TORCH lies along where the controller points (its beam does), so the fist
+			// round it turns toward that too, as the gun hand does.
+			const bool bTorchTurn = h == 0 && g_fTorchHold > 0.0f;
+			if (bGunTurn || bTorchTurn)
 			{
 				const float fAng = 2.0f * (float)acos(fabs(q.w) > 1.0f ? 1.0f : fabs(q.w)) * 57.29578f;
-				const float fTurn = GetConsoleFloat((char*)"VRGunHoldTurn", 22.0f);
+				const float fTurn = bGunTurn ? GetConsoleFloat((char*)"VRGunHoldTurn", 22.0f)
+											 : GetConsoleFloat((char*)"VRTorchHoldTurn", 22.0f);
 				if (fAng > 0.5f && fTurn > 0.0f)
 				{
-					const float k = (fTurn < fAng ? fTurn / fAng : 1.0f) * g_fGunHold;
+					const float k = (fTurn < fAng ? fTurn / fAng : 1.0f) * (bGunTurn ? g_fGunHold : g_fTorchHold);
 					q = gdh::Slerp(q, gdh::Quat{}, k);
 				}
 			}
@@ -305,7 +535,13 @@ namespace
 				M = gdh::Mul(gdh::FromTR({ 0.0f, fUp, -fFwd }, gdh::Quat{}), M);
 			}
 		}
-		const float fSize = (g_vtSize.GetFloat() > 0.2f && g_vtSize.GetFloat() < 5.0f) ? g_vtSize.GetFloat() : 1.0f;
+		float fSize = (g_vtSize.GetFloat() > 0.2f && g_vtSize.GetFloat() < 5.0f) ? g_vtSize.GetFloat() : 1.0f;
+		if (pHold) fSize = 1.0f;		// the editor showed her hand at its own size
+		{
+			AimNow& an = g_Aim[h];
+			an.P = P; an.vR = vR; an.vU = vU; an.vF = vF; an.fUnits = fUnits; an.M = M; an.ok = true;
+			for (int k = 0; k < 3; ++k) an.palm[k] = palm[k];
+		}
 		// LithTech axes of the aim frame are (+x right, +y up, +z forward) = D * OpenXR, D = diag(1,1,-1):
 		// world = P + units * [vR vU vF] * D * (M * size * v)
 		const LTVector col[3] = { vR, vU, vF };
@@ -336,7 +572,7 @@ namespace
 
 	// Fingers from the controller. A controller without touch sensors: the finger is on the
 	// trigger when it pulls, and the thumb rests down.
-	void Fingers(int h, int side, float dt, bool bOnGun)
+	void Fingers(int h, int side, float dt, bool bOnGun, const Grip* pHold)
 	{
 		const VRSharedState& st = VRShared::State();
 		const VRHandState& hs = st.Hands[h];
@@ -354,13 +590,38 @@ namespace
 			in.triggerTouch = hs.fTrigger > 0.05f;
 			in.thumbTouch = true;
 		}
-		if (bOnGun)
+		if (pHold)
+		{
+			// THE EDITOR'S HOLD: the whole hand in its pose; the index on the trigger, and on to the
+			// hold's pulled index as the trigger goes down (the raw trigger: the pull pose stops at
+			// the trigger's own travel).
+			in.holdPose = pHold->nHold[side];
+			in.holdPullPose = pHold->nPull[side];
+			in.grip = 1.0f;
+			in.thumbTouch = true;
+			in.triggerTouch = true;
+			if (h == 0) in.trigger = 0.0f;		// the torch has no trigger: the forefinger stays round it
+		}
+		else if (bOnGun)
 		{
 			// round the grip, whatever the grip button says; the thumb over it
 			const float c = g_vtGunCurl.GetFloat();
 			if (in.grip < c) in.grip = c;
 			in.thumbTouch = true;
 			in.triggerTouch = true;
+		}
+		else if (h == 0 && VRTorchHeld())
+		{
+			// THE TORCH (FlashLight.cpp puts its grip in this palm): all four fingers
+			// round its body, the forefinger too (it is the trigger that curls it), the
+			// thumb over them. VRTorchCurl, 0..1.
+			const float c = GetConsoleFloat((char*)"VRTorchCurl", 0.80f);
+			if (in.grip < c) in.grip = c;
+			if (in.trigger < c) in.trigger = c;
+			in.thumbTouch = true;
+			in.triggerTouch = true;
+			static bool s_bSaid = false;
+			if (!s_bSaid) { s_bSaid = true; VRLog::Msg("VRHands: the off hand closes round the torch (curl %.2f)", c); }
 		}
 		g_Drv[side].Update(in, dt, g_Hand[side]);
 		g_Hand[side].Skin();
@@ -423,10 +684,19 @@ namespace
 				const float fL = nrm.Mag();
 				if (fL > 1.0e-4f)
 				{
-					float fR = 0.0f;
+					float fR = 0.0f, fRMax = 0.0f;
 					for (size_t k = 0; k < g_Cap[side].size(); ++k)
-					{ const float* q = s_V[g_Cap[side][k]].fPos; fR += (LTVector(q[0], q[1], q[2]) - c).Mag(); }
-					cf.c = c; cf.n = nrm / fL; cf.r = fR / (float)g_Cap[side].size(); cf.ok = true;
+					{
+						const float* q = s_V[g_Cap[side][k]].fPos;
+						const float d = (LTVector(q[0], q[1], q[2]) - c).Mag();
+						fR += d;
+						if (d > fRMax) fRMax = d;
+					}
+					cf.c = c; cf.n = nrm / fL; cf.r = fR / (float)g_Cap[side].size(); cf.rMax = fRMax; cf.ok = true;
+					// the end's own points, posed, for its outline (CuffShape)
+					cf.rim.resize(g_Cap[side].size());
+					for (size_t k = 0; k < g_Cap[side].size(); ++k)
+					{ const float* q = s_V[g_Cap[side][k]].fPos; cf.rim[k] = LTVector(q[0], q[1], q[2]); }
 				}
 			}
 		}
@@ -545,17 +815,51 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 			if (g_fGunHold < 0.0f) g_fGunHold = 0.0f;
 			if (g_fGunHold > 1.0f) g_fGunHold = 1.0f;
 		}
-		Fingers(h, side, dt, bGunOut);
+		else
+		{
+			const float fStep = (dt > 0.0f) ? dt / 0.15f : 1.0f;
+			g_fTorchHold += VRTorchHeld() ? fStep : -fStep;
+			if (g_fTorchHold < 0.0f) g_fTorchHold = 0.0f;
+			if (g_fTorchHold > 1.0f) g_fTorchHold = 1.0f;
+		}
+		const Grip* pHold = HoldNow(h, bGunOut);
+		{
+			static const Grip* s_pSaid[2] = { LTNULL, LTNULL };
+			if (pHold != s_pSaid[h])
+			{
+				s_pSaid[h] = pHold;
+				VRLog::Msg("VRHands: %s hand %s", h ? "gun" : "off", pHold ? pHold->slug : "at the palm (no hold)");
+			}
+		}
+		Fingers(h, side, dt, bGunOut, pHold);
 		const float fSize = (g_vtSize.GetFloat() > 0.2f && g_vtSize.GetFloat() < 5.0f) ? g_vtSize.GetFloat() : 1.0f;
 		// VRHandsOnGun 1 (off by default): fit ours to the view weapon's own hand joints instead.
 		// Desk-measured, NOLF's gun hand is shaped too differently from ours (short, very wide at
 		// the knuckles) and posed for the flat screen, so this is kept for comparison only.
 		bool bOnGun = bGunOut && g_vtOnGun.GetFloat() > 0.0f
 			&& PlaceOnGun(f, nViewInst, hViewWeapon, side, (double)fGunUnits * fSize, p);
-		if (!bOnGun && !PlaceAtController(h, side, vEye, vCamR, vCamU, vCamF, fGunUnits, p)) continue;
+		if (!bOnGun && !PlaceAtController(h, side, vEye, vCamR, vCamU, vCamF, fGunUnits, p, pHold)) continue;
+		// THE CAPTURE, once the item has been in the hand a moment (the hand fully round it)
+		if (g_nCapState == 1 && g_nCapRole == h && !bSwap)
+		{
+			int nInst = -1;
+			HOBJECT hObj = LTNULL;
+			if (h == 1 && g_fGunHold >= 1.0f && nViewInst >= 0) { nInst = nViewInst; hObj = hViewWeapon; }
+			if (h == 0 && g_fTorchHold >= 1.0f && g_hVRTorchModel)
+				for (uint32 k = 0; k < f.nCount; ++k)
+					if (f.inst[k].nObject == (uint32_t)(uintptr_t)g_hVRTorchModel) { nInst = (int)k; hObj = g_hVRTorchModel; break; }
+			if (nInst >= 0) g_nCapState = WriteCapture(f, nInst, hObj, h, side) ? 2 : -1;
+		}
 		VRHandRun& run = s_out.runs[s_out.nRuns];
 		const uint32_t n = Emit(side, p, s_out.verts + s_out.nVerts, VRHANDS_MAX_VERTS - s_out.nVerts, run.fLightAt);
-		if (!n) continue;
+		if (!n)
+		{
+			static int s_nNoRoom = 0;
+			if (s_nNoRoom++ < 4)
+				VRLog::Msg("VRHands: %s hand NOT drawn - its %u vertices do not fit the %u left of VRHANDS_MAX_VERTS",
+					h ? "gun" : "off", (unsigned)g_Hand[side].meshes[g_nMesh[side]].indices.size(), (unsigned)(VRHANDS_MAX_VERTS - s_out.nVerts));
+			continue;
+		}
 		if (GetConsoleFloat((char*)"VRDebugTrace", 0.0f) > 0.0f)
 			VRLog::Msg("VRTrace: cate %s hand %.2f %.2f %.2f view inst %d hold %.2f world %.3f %.3f %.3f",
 					   h ? "gun" : "off", run.fLightAt[0] - vEye.x, run.fLightAt[1] - vEye.y, run.fLightAt[2] - vEye.z,
@@ -609,13 +913,47 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 				// the viewer's right, looking along -n with this up (n x up read mirrored at the desk)
 				LTVector rt = up.Cross(cf.n);
 				if (GetConsoleFloat((char*)"VRCuffFlip", 0.0f) > 0.0f) rt = -rt;
-				// A FULL ROUND DISC over the cuff's end in the panel's own colour, and the numbers
-				// on it a hair in front: the panel's black (or red) edges vanish into the disc, so
-				// only the icons and digits show (Doom VR's look).
-				const float fDiscR = cf.r * GetConsoleFloat((char*)"VRCuffDisc", 0.97f);
-				VRPrims_SetDisc(c, rt, up, fDiscR, rq.rgb, fA);
+				// THE HOUSE WRIST HUD (Doom VR's look): a full round disc over the WHOLE end of the
+				// cuff (out to its rim, not its average radius: an oval end read 3.5 cm across on a
+				// 4.4 cm cuff), a ring round its edge as the bar, and the face with the numbers as
+				// large as fits inside the ring, its black or red edges vanishing into the disc.
+				// THE CUFF'S OWN SHAPE (VRCuffShaped 1): the disc and the ring follow the outline
+				// of the glove's end, as the wrist is, not a circle. A circle of the rim's
+				// radius when the outline cannot be read.
+				static float s_fShape[VRPRIM_SHAPE_N];
+				const float fFill = GetConsoleFloat((char*)"VRCuffDisc", 1.0f);
+				const bool bShaped = GetConsoleFloat((char*)"VRCuffShaped", 1.0f) > 0.0f && CuffShape(cf, c, rt, up, s_fShape);
+				if (!bShaped) for (int i = 0; i < VRPRIM_SHAPE_N; ++i) s_fShape[i] = cf.rMax;
+				for (int i = 0; i < VRPRIM_SHAPE_N; ++i) s_fShape[i] *= fFill;
+				const float fRingOutK = 0.96f, fRingInK = GetConsoleFloat((char*)"VRCuffRingIn", 0.80f);
+				VRPrims_SetShapedSector(c, rt, up, s_fShape, 0.0f, 1.0f, 0.0f, 360.0f, rq.rgb, fA);
+				if (rq.bar >= 0)
+				{
+					// from the top, clockwise as the player reads it; the rest of the ring dim
+					const LTVector c3 = c + cf.n * (0.0015f * fUnitsM);
+					const float fShare = (rq.bar > 1000 ? 1000 : rq.bar) / 1000.0f;
+					if (fShare > 0.0f) VRPrims_SetShapedSector(c3, rt, up, s_fShape, fRingInK, fRingOutK, 90.0f, -360.0f * fShare, rq.ring, fA);
+					if (fShare < 1.0f) VRPrims_SetShapedSector(c3, rt, up, s_fShape, fRingInK, fRingOutK, 90.0f - 360.0f * fShare, -360.0f * (1.0f - fShare), rq.dim, fA);
+				}
+				// THE FACE, as large as fits: its corners reach the ring (which sits in front and
+				// hides them), measured on the outline along each corner's own direction; with no
+				// ring they stay inside the disc. On a wide, low wrist it is wide and low too.
 				const float a = (float)rq.ht / (float)rq.w;
-				const float fW = 2.0f * fDiscR / (float)sqrt(1.0f + a * a) * GetConsoleFloat((char*)"VRCuffScreenSize", 0.92f);
+				const float fEdgeK = (rq.bar >= 0) ? fRingOutK : 0.96f;
+				const float fCornerDeg = (float)atan2((double)a, 1.0) * 57.29578f;		// a corner of a 1 x a box
+				const float fCornerLen = (float)sqrt(1.0f + a * a);
+				float fHalfW = 1.0e9f;
+				const float kCorners[4] = { fCornerDeg, 180.0f - fCornerDeg, 180.0f + fCornerDeg, 360.0f - fCornerDeg };
+				for (int q = 0; q < 4; ++q)
+				{
+					const float fStep = 360.0f / (float)VRPRIM_SHAPE_N;
+					const float x = kCorners[q] / fStep;
+					const int i0 = ((int)x) % VRPRIM_SHAPE_N, i1 = (i0 + 1) % VRPRIM_SHAPE_N;
+					const float t = x - floorf(x);
+					const float r = (s_fShape[i0] * (1.0f - t) + s_fShape[i1] * t) * fEdgeK;
+					if (r / fCornerLen < fHalfW) fHalfW = r / fCornerLen;
+				}
+				const float fW = 2.0f * fHalfW * GetConsoleFloat((char*)"VRCuffScreenSize", 1.0f);
 				const float fH = fW * a;
 				const LTVector c2 = c + cf.n * (0.001f * fUnitsM);
 				const float sx[4] = { -0.5f, 0.5f, 0.5f, -0.5f }, sy[4] = { 0.5f, 0.5f, -0.5f, -0.5f };
@@ -627,8 +965,9 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 			if (s_nSaidCuff[h] < 3)
 			{
 				++s_nSaidCuff[h];
-				VRLog::Msg("VRHands: %s cuff screen - %.1f cm across the cuff, faces the eyes by %.2f (alpha %.2f), %.2f m from them",
-						   h ? "gun hand's" : "off hand's", 2.0f * cf.r / fUnitsM * 100.0f, fFace, fA > 0.0f ? fA : 0.0f, fD / fUnitsM);
+				VRLog::Msg("VRHands: %s cuff screen - %.1f cm across the cuff's rim (%.1f on average), ring %d/1000, faces the eyes by %.2f (alpha %.2f), %.2f m from them",
+						   h ? "gun hand's" : "off hand's", 2.0f * cf.rMax / fUnitsM * 100.0f, 2.0f * cf.r / fUnitsM * 100.0f,
+						   rq.bar, fFace, fA > 0.0f ? fA : 0.0f, fD / fUnitsM);
 			}
 		}
 		rq.h = LTNULL;
@@ -641,9 +980,30 @@ bool VRHands_CuffReady()
 		&& GetConsoleFloat((char*)"VRCuffScreens", 1.0f) > 0.0f;
 }
 
-void VRHands_CuffScreen(int nHand, HSURFACE hSurf, int nW, int nH, const float* pDiscRGB)
+void VRHands_CuffScreen(int nHand, HSURFACE hSurf, int nW, int nH, const float* pDiscRGB, int nBar, const float* pRingRGB, const float* pDimRGB)
 {
 	if (nHand < 0 || nHand > 1) return;
 	g_Req[nHand].h = hSurf; g_Req[nHand].w = nW; g_Req[nHand].ht = nH;
-	for (int a = 0; a < 3; ++a) g_Req[nHand].rgb[a] = pDiscRGB ? pDiscRGB[a] : 0.0f;
+	g_Req[nHand].bar = pRingRGB ? nBar : -1;
+	for (int a = 0; a < 3; ++a)
+	{
+		g_Req[nHand].rgb[a] = pDiscRGB ? pDiscRGB[a] : 0.0f;
+		g_Req[nHand].ring[a] = pRingRGB ? pRingRGB[a] : 0.0f;
+		static const float kGrey[3] = { 0.16f, 0.16f, 0.18f };
+		g_Req[nHand].dim[a] = pDimRGB ? pDimRGB[a] : kGrey[a];
+	}
+}
+
+void VRHands_RequestCapture(const char* pszSlug, int nRole, const char* pszModel, const char* pszSkin)
+{
+	strncpy(g_szCapSlug, pszSlug ? pszSlug : "item", sizeof(g_szCapSlug) - 1);
+	strncpy(g_szCapModel, pszModel ? pszModel : "", sizeof(g_szCapModel) - 1);
+	strncpy(g_szCapSkin, pszSkin ? pszSkin : "", sizeof(g_szCapSkin) - 1);
+	g_nCapRole = nRole;
+	g_nCapState = 1;
+}
+
+int VRHands_CaptureState()
+{
+	return g_nCapState;
 }

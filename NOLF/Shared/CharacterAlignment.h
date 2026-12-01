@@ -23,8 +23,19 @@ enum CharacterSide { CS_ENEMY = 0, CS_FRIEND, CS_NEUTRAL };
 //
 // ----------------------------------------------------------------------- //
 
+#ifndef _CLIENTBUILD
+// VR bots (VRBots.cpp): set on a deathmatch map, where every bot and player
+// fights every other one. Assault keeps its two sides; single player is never
+// touched.
+extern int g_nVRFreeForAll;
+#endif
+
 inline CharacterAlignment GetAlignement(CharacterClass c1, CharacterClass c2)
 {
+#ifndef _CLIENTBUILD
+	if (g_nVRFreeForAll && (c1 == GOOD || c1 == BAD) && (c2 == GOOD || c2 == BAD)) return HATE;
+#endif
+
 	switch(c1)
 	{
 		case GOOD:

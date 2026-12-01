@@ -8,7 +8,7 @@
 //           Fails open in every direction: if the host is absent, stopped, or
 //           writing a torn frame, the client keeps its last good pose and
 //           reports not-live, so the game runs flat rather than freezing on
-//           stale tracking (hard rule #3).
+//           stale tracking (a project rule).
 //
 // ----------------------------------------------------------------------- //
 
@@ -40,6 +40,28 @@ namespace
 	uint32_t		g_nFramePad = 0;		// its D-pad, this poll
 	uint32_t		g_nFrameL = 0, g_nFrameR = 0;	// its PHYSICAL hands' raw buttons
 	bool			g_bSwapSticks = false;	// VRSwapSticks: move on the right, turn on the left
+	float			g_fTriggerPull = 0.5f;	// VRTriggerPull: how far a pull fires (the host's own 0.5)
+	float			g_fStickFull = 1.0f;	// VRStickFull: how far the stick goes for full speed
+	uint32_t		g_nNeedRelease[2] = { 0, 0 };	// buttons held into a new screen: read as up until let go
+
+	// A HELD BUTTON NEVER ACTS ON THE NEXT SCREEN. Bits in g_nNeedRelease read
+	// as up until the controller reports them up once; then they work again.
+	// The grip is never held back - it is a hand holding something, and a
+	// held gun or grenade must not drop because a menu came and went - and
+	// the Steam Frame's profile flag is not a button at all.
+	void ApplyNeedRelease(VRSharedState& st)
+	{
+		for (int nH = 0; nH < 2; ++nH)
+		{
+			uint32_t& m = g_nNeedRelease[nH];
+			if (!m) continue;
+			VRHandState& h = st.Hands[nH];
+			m &= h.nButtons;						// let go: works again
+			if ((m & VRBTN_TRIGGER) && h.fTrigger < 0.3f && !(h.nButtons & VRBTN_TRIGGER)) m &= ~(uint32_t)VRBTN_TRIGGER;
+			h.nButtons &= ~m;
+			if (m & VRBTN_TRIGGER) h.fTrigger = 0.0f;
+		}
+	}
 	DWORD			g_dwNextHostCheck = 0;
 	bool			g_bHostGone	= false;
 
@@ -168,6 +190,37 @@ bool Poll()
 			a.nButtons = (a.nButtons & ~(uint32_t)VRBTN_THUMBCLICK) | nB;
 			b.nButtons = (b.nButtons & ~(uint32_t)VRBTN_THUMBCLICK) | nA;
 		}
+		// WORN CONTROLLERS (house rule, section 9 item 3): a trigger that fires late
+		// and a stick that no longer reaches its edge are otherwise unfixable in
+		// the headset. The trigger fires at VRTriggerPull of its travel (the host
+		// decides at half, so only another setting re-decides it here, and only on
+		// a controller that reports how far the trigger is pulled); the stick
+		// reaches full at VRStickFull of its throw. The defaults are today's feel.
+		// The dead zone is the game's own VRStickDeadzone, read where it moves.
+		for (int nH = 0; nH < 2; ++nH)
+		{
+			VRHandState& h = g_Snapshot.Hands[nH];
+			if (g_fTriggerPull < 0.49f || g_fTriggerPull > 0.51f)
+			{
+				const bool bAnalog = h.fTrigger > 0.001f || !(h.nButtons & VRBTN_TRIGGER);
+				if (bAnalog)
+				{
+					if (h.fTrigger >= g_fTriggerPull) h.nButtons |= VRBTN_TRIGGER;
+					else h.nButtons &= ~(uint32_t)VRBTN_TRIGGER;
+				}
+			}
+			if (g_fStickFull < 0.99f && g_fStickFull > 0.2f)
+			{
+				const float m = (float)sqrt(h.fStickX * h.fStickX + h.fStickY * h.fStickY);
+				if (m > 0.0001f)
+				{
+					float k = (m / g_fStickFull) / m;
+					if (m / g_fStickFull > 1.0f) k = 1.0f / m;
+					h.fStickX *= k; h.fStickY *= k;
+				}
+			}
+		}
+		ApplyNeedRelease(g_Snapshot);
 		// THE STEAM FRAME. A split gamepad: every face button is on the RIGHT
 		// controller (A/B/X/Y and Menu) and the left has a D-pad and View
 		// instead of X/Y. Its gameplay buttons are read by PHYSICAL hand
@@ -207,6 +260,38 @@ bool Poll()
 	return g_bHaveData;
 }
 
+int RefreshRates(float* pOut, int nMax)
+{
+	if (!g_pShared || g_pShared->nVersion < 23) return 0;
+	int n = (int)g_Snapshot.nRefreshCount;
+	if (n > 8) n = 8;
+	if (n > nMax) n = nMax;
+	for (int i = 0; i < n; ++i) pOut[i] = g_Snapshot.fRefreshRates[i];
+	return n;
+}
+
+void RequestRefresh(float fHz)
+{
+	if (!g_pShared || g_pShared->nVersion < 23) return;
+	g_pShared->fRefreshWant = fHz;
+	_ReadWriteBarrier();
+	++g_pShared->nRefreshWantSerial;
+}
+
+void RequireRelease(bool bTriggerOnly)
+{
+	const uint32_t kAll = ~(uint32_t)(VRBTN_GRIP | VRBTN_FRAME);
+	const uint32_t kWhich = bTriggerOnly ? (uint32_t)VRBTN_TRIGGER : kAll;
+	for (int nH = 0; nH < 2; ++nH)
+		g_nNeedRelease[nH] |= g_Snapshot.Hands[nH].nButtons & kWhich;
+	// and at once, so nothing reads the held button again this frame
+	for (int nH = 0; nH < 2; ++nH)
+	{
+		g_Snapshot.Hands[nH].nButtons &= ~g_nNeedRelease[nH];
+		if (g_nNeedRelease[nH] & VRBTN_TRIGGER) g_Snapshot.Hands[nH].fTrigger = 0.0f;
+	}
+}
+
 bool     FrameLayout()     { return g_bFrameLayout; }
 uint32_t FramePadButtons() { return g_nFramePad; }
 uint32_t FramePhysical(int nHand) { return nHand ? g_nFrameR : g_nFrameL; }
@@ -241,6 +326,7 @@ bool IsLive()
 
 void SetSwapHands(bool bSwap) { g_bSwapHands = bSwap; }
 void SetSwapSticks(bool bSwap) { g_bSwapSticks = bSwap; }
+void SetControllerFeel(float fTriggerPull, float fStickFull) { g_fTriggerPull = fTriggerPull; g_fStickFull = fStickFull; }
 bool SwapSticks() { return g_bSwapSticks; }
 void GunPalmShift(float d[3])
 {

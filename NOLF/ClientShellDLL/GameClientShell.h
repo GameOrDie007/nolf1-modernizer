@@ -232,6 +232,7 @@ class CGameClientShell : public IClientShell
         // turns the camera. Outside that render the camera object carries the
         // body only. LTFALSE when no head view was recorded in the last 0.25 s.
         LTBOOL      VRGetViewRay(LTVector & vPos, LTRotation & rRot) const;
+        bool        VRCardSceneNow() { return VRCardScene(); }	// for the table behind the pause
 
         // Blood, bullet holes and shell casings stay instead of fading. One
         // decision, so one switch: VRPersistentFX, default on.
@@ -343,7 +344,8 @@ class CGameClientShell : public IClientShell
 		// Test only: select a weapon on world entry, retried until the server
 		// has actually handed it over. See VRDebugWeapon.
 		void		VRDebugSelectWeapon();
-		// True when the player's own stats say he carries a firearm - the only
+		void		VRHoldCaptureStep();	// VRHoldCapture 1: every gun and the torch to holdcap\ (debug builds)
+		// True when the player's own stats say the player carries a firearm - the only
 		// way to tell whether the arsenal cheat actually landed.
 		bool		VRHasAnyGun();
 
@@ -372,7 +374,7 @@ class CGameClientShell : public IClientShell
         // VR: draws the world once or twice, optionally offset per eye into
         // side-by-side viewports. Separate function so it can use
         // __try/__finally - camera state must be restored even on a structured
-        // exception (hard rule #5), and SEH will not run C++ destructors.
+        // exception (a project rule), and SEH will not run C++ destructors.
         void        RenderWorldEyes(int nWorldRenders, LTBOOL bSideBySide);
 
         // Points one eye's camera at its own optical centre. The Quest's
@@ -455,7 +457,7 @@ class CGameClientShell : public IClientShell
         void        QuitAfterSweepIfAsked();
 
         // The heading the sweep turned the camera away from, so it can be put
-        // back on every exit path including the early ones (hard rule #5).
+        // back on every exit path including the early ones (a project rule).
         LTRotation  m_rSweepSavedRot;
         LTBOOL      m_bSweepRotSaved;
 
@@ -522,8 +524,8 @@ class CGameClientShell : public IClientShell
 
         // Eye separation in world units: from the headset's reported IPD when
         // VRIPDAuto is on and the value is plausible, otherwise the fixed
-        // VRIPD. Guards against the owner's loose IPD wheel silently changing
-        // the stereo baseline between two runs he is comparing.
+        // VRIPD. Guards against a loose headset IPD wheel silently changing
+        // the stereo baseline between two runs being compared.
         float       EffectiveIPDUnits();
 
         // While non-zero, the right half is yawed by a known angle so the host

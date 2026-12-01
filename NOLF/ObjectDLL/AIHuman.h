@@ -21,6 +21,10 @@ class CAIHuman : public CAI
 		// Type
 
         virtual LTBOOL IsScuba() { return LTFALSE; }
+
+		// VR bots (VRBots.cpp): the current state's type, or -1 with none.
+
+		int VRGetStateType() { return m_pHumanState ? (int)m_pHumanState->GetType() : -1; }
         virtual LTBOOL IsParatrooper() { return LTFALSE; }
 
 		// Attachments

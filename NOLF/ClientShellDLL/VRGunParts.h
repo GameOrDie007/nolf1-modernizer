@@ -14,8 +14,18 @@ namespace VRGunParts
 	enum Role { NONE = 0, SLIDE = 1, MAGAZINE = 2 };
 
 	// What this node of this gun is, by the gun's slug and the node's name.
-	// For a SLIDE, *pfTravel is how far it goes back.
-	Role	RoleOf(const char* pszGun, const char* pszNode, float* pfTravel);
+	// For a SLIDE, *pfTravel is how far it goes back; for a MAGAZINE, *pnPart
+	// is which of its parts (0 is the one it is placed from).
+	Role	RoleOf(const char* pszGun, const char* pszNode, float* pfTravel, int* pnPart = 0);
+
+	// The gun's own model has a magazine (or a round, a bolt, a spear) to take out.
+	bool	HasMagazine(const char* pszGun);
+	// Its middle in part 0's own frame and half its thinnest size, model units;
+	// *pbAverage: loose rounds, whose middle is the mean of the parts.
+	bool	MagShape(const char* pszGun, float* pMid, float* pfThin, bool* pbAverage);
+	// The magazine is the round itself (the crossbow's bolt, the Contender's
+	// cartridge, the spear): fired, it is gone, so nothing drops.
+	bool	MagIsTheRound(const char* pszGun);
 }
 
 #endif

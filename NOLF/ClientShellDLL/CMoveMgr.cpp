@@ -31,6 +31,7 @@
 #include "VRWalk.h"
 #include "VRRoom.h"
 #include "VRLog.h"
+#include "VRPhysical.h"
 
 #define SPECTATOR_ACCELERATION			100000.0f
 #define MIN_ONGROUND_Y					-10000000.0f
@@ -1217,6 +1218,32 @@ void CMoveMgr::UpdateNormalMotion()
 		myVel.z = moveVel.z;
 
 		g_pPhysicsLT->SetVelocity(m_hObject, &myVel);
+	}
+
+	// VR: CLIMBING AND SWIMMING BY HAND (VRPhysical, physical play). A hand on
+	// a ladder moves the body 1:1 against it; arms stroking in water push the
+	// other way. Both inside the game's own limit for a ladder or water.
+	VRPhysical::SetBodyState(m_bBodyOnLadder ? true : false, bInLiquid ? true : false);
+	{
+		float fClimbVy = 0.0f;
+		LTVector vSwim(0.0f, 0.0f, 0.0f);
+		const int nPush = VRPhysical::TakeBodyPush(&fClimbVy, &vSwim);
+		if (nPush)
+		{
+			if (nPush & 1)
+			{
+				if (fClimbVy > fMaxVel) fClimbVy = fMaxVel;
+				if (fClimbVy < -fMaxVel) fClimbVy = -fMaxVel;
+				myVel.y = fClimbVy;
+			}
+			if (nPush & 2)
+			{
+				myVel += vSwim;
+				const float fMag = myVel.Mag();
+				if (fMag > fMaxVel && fMag > 0.001f) myVel *= fMaxVel / fMag;
+			}
+			g_pPhysicsLT->SetVelocity(m_hObject, &myVel);
+		}
 	}
 
 	// See if we just broke the surface of water...

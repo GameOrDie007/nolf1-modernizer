@@ -292,7 +292,7 @@ namespace
 			const VRViewRebase& rbUse = s_Rebase.bKnown ? s_Rebase : VRPrims_RebaseLast();
 			if (!rbUse.bKnown) { ++s_nPSCloseDropped; return; }
 			if (!s_Rebase.bKnown) ++s_nPSCloseLast;
-			// THE BARREL END IF WE HAVE IT. Headset testing, 19 September: with
+			// THE BARREL END IF WE HAVE IT. with
 			// the tracer fixed, the trail came out of the barrel but the muzzle
 			// flash did not. For this weapon the flash is not a model at all -
 			// the diagnostic reads "scale no particles yes light yes" - so it
@@ -464,10 +464,10 @@ namespace
 		// IS THE WATER ACTUALLY MOVING? A checksum of the height field, for
 		// ONE grid, reported every few seconds with how much it changed.
 		//
-		// Headset testing, 11 September: the waterfall did not move. The cause was
+		// the waterfall did not move. The cause was
 		// not in the renderer at all - PolyGridFX::Update returns before it
 		// touches the plasma when the PolyGrids setting is off, and that
-		// setting did not EXIST in his config, so it read as zero. A frozen
+		// setting did not EXIST in the tester's config, so it read as zero. A frozen
 		// height field and a correctly drawn still surface look identical in
 		// a screenshot, so the honest instrument is the numbers themselves.
 		{
@@ -567,7 +567,7 @@ namespace
 		// willing to answer.
 		//
 		// VRPolyGridHeight is now a MULTIPLIER on the authored height, 1.0
-		// being the game's own. It only has to be touched if his eyes say
+		// being the game's own. It only has to be touched if the eyes say
 		// the authored value reads small in a headset, which is a different
 		// claim from the one this code used to make.
 		float fAuthoredY = 0.0f;
@@ -604,7 +604,7 @@ namespace
 		// HOW OFTEN THE WATER TEXTURE REPEATS. At the engine's scale of 1.0 the
 		// sprite was stretched once over the whole 912-unit pool and came out
 		// as a smooth wash; retail's pond is mottled at a much finer grain
-		// (his 14 September clip). VRPolyGridTexRepeat multiplies the scale.
+		// (the 14 September clip). VRPolyGridTexRepeat multiplies the scale.
 		const float fRep = (g_vtVRPolyGridTexRepeat.GetFloat() > 0.0f) ? g_vtVRPolyGridTexRepeat.GetFloat() : 1.0f;
 		// HOW WIDE IS THE SHEET? n x scale, and this was MEASURED rather than
 		// reasoned - twice, because the first answer was wrong.
@@ -663,7 +663,7 @@ namespace
 		// colour and ignores the texture's. WA0010's own alpha averages 0.55,
 		// so multiplying it by the level's SurfaceAlpha 0.8 left the HQ pool at
 		// 0.44 - a faint film with the green floor showing through, where
-		// retail's pool is the blue texture at 0.8 (his retail screenshot,
+		// retail's pool is the blue texture at 0.8 (the retail screenshot,
 		// 22 September). VRPolyGridDiffuseAlpha 0 multiplies them again.
 		uint32 nPGFlags = BlendFlagsOf(h);
 		if (g_vtVRPolyGridDiffuseAlpha.GetFloat() > 0.0f) nPGFlags |= VRPRIM_F_DIFFUSEALPHA;
@@ -683,7 +683,7 @@ namespace
 		// scrolling the pool's texture forever at a hundredth of a repeat a
 		// second - slow, but never still, and never what the level asked for.
 		//
-		// Measured against his retail clip of the HQ pool (2026-09-17
+		// Measured against the retail clip of the HQ pool (2026-09-17
 		// 01-58-48.mp4, 60 fps): a patch of open water cross-correlated
 		// frame to frame moves 0.00 px/frame in x and in y over sixty
 		// frames. Retail does not scroll this pool's texture AT ALL, and
@@ -744,7 +744,7 @@ namespace
 					// first twenty. Anchored at ii = 0 that zoom also
 					// TRANSLATES: the far edge of the sheet walks a full
 					// texture repeat across the pool and then walks back when
-					// the ramp turns round. Headset testing, 17 September: the
+					// the ramp turns round. the
 					// texture still had a loop to it that read as a stutter.
 					//
 					// Scaling about 0.5 makes it breathe symmetrically - the
@@ -1035,9 +1035,9 @@ const VRViewRebase& VRPrims_RebaseLast() { return s_RebaseLast; }
 
 // THE ROTATION THAT CARRIES BODY YAW. See VRPrims.h.
 //
-// Measured on the tester's own right-stick turn, 20 September (VRFlashBack, 400
+// Measured on a right-stick turn, 20 September (VRFlashBack, 400
 // samples): the flash sat a near-constant 13.5 units from the drawn gun while
-// its heading moved only with his HAND - the body turned and the offset did
+// its heading moved only with the player's HAND - the body turned and the offset did
 // not. Three fixes that changed the origin, or where the rotation came from,
 // measured worse and were reverted. The offset had the right length and the
 // wrong FRAME.
@@ -1198,7 +1198,7 @@ void VRPrims_Init()
 	//
 	// So this is a VR LEGIBILITY setting, in the same family as HUD scale,
 	// and it is the one number here that is deliberately NOT the game's.
-	// 4.0 is a starting point for his eyes, not a claim about the level; the
+	// 4.0 is a starting point for the eyes, not a claim about the level; the
 	// cvar is the dial and it persists, so it can be tuned in one session
 	// without a rebuild.
 	// 17 September, with the glass sheet off it at last: the water finally
@@ -1218,11 +1218,11 @@ void VRPrims_Init()
 	// The pan is texture repeats per second per pan unit. PolyGrid.cpp's
 	// property default is 10 and the HQ waterfall asks for 1.0; at the old
 	// 0.01 the waterfall and Morocco's pool stood still (headset testing, 13
-	// September: no water animation). 1.0 is the plain reading of the number; his eye
+	// September: no water animation). 1.0 is the plain reading of the number; the tester's eye
 	// against retail decides whether it is too fast or too slow.
 	// A still pool carries pan 1.0 (VolumeBrush::CreateSurface: 1.0 plus a
 	// hundredth of its Current) and retail's still water barely drifts, so
-	// 1.0 repeats/second was far too fast (headset testing, 13 September:
+	// 1.0 repeats/second was far too fast (
 	// the pool raced and the fountain flowed). 0.1 until a retail clip of the HQ
 	// waterfall and pool gives the real rate.
 	// BACK TO 0.01 (headset testing, 13 September evening): at 1.0 the pool raced, at
@@ -1232,7 +1232,7 @@ void VRPrims_Init()
 	// PublishPolyGrid). 1.0 is what the brush asked for.
 	g_vtVRPolyGridPan.Init(g_pLTClient, "VRPolyGridPan", LTNULL, 1.0f);
 	// THE RIPPLE IS IN THE TEXTURE COORDINATES, not only in the height.
-	// Retail's HQ waterfall (the tester's retail clip, 13 September, 30 fps): the
+	// Retail's HQ waterfall (a retail clip, 13 September, 30 fps): the
 	// streaks of the water texture sway sideways every frame with no scroll
 	// at all - the engine offsets each vertex's texture coordinate by its
 	// height byte, which is what a 7 x 7 sheet of plasma looks like head-on.
@@ -1241,7 +1241,7 @@ void VRPrims_Init()
 	// against that clip.
 	// OFF (0): tried at 0.06 and it made the fountain sway unnaturally; the
 	// retail motion is the vertices, not the picture. Kept as a switch.
-	// 0.03 (14 September): his retail clip sways the texture with the height;
+	// 0.03 (14 September): the retail clip sways the texture with the height;
 	// 0.06 read as unnatural in the fountain when the fountain heaved as much
 	// as the pool. It no longer does.
 	// NOT AN AUTHORED EFFECT. CPolyGridFX::UpdateSurface pans and scales the
@@ -1334,6 +1334,30 @@ static void PublishScope(uint32 nFrame)
 		f.fFovDeg = s_fScopeFov; f.fNear = 1.0f; f.fFar = 100000.0f; f.nZoom = s_nScopeZoom;
 	}
 	s_pfnS(&f);
+	// THE SCOPE ON THE DESKTOP ("Observer view through scopes", VRScopeObserver,
+	// default on): while the eyepiece is within 15 cm of the eye, the renderer
+	// hands the scope's picture to the observer view as well.
+	{
+		typedef void (__cdecl *ScopeObsFn)(int);
+		static ScopeObsFn s_pfnO = LTNULL;
+		static HMODULE s_hSeenO = (HMODULE)(uintptr_t)1;
+		if (h != s_hSeenO) { s_hSeenO = h; s_pfnO = h ? (ScopeObsFn)GetProcAddress(h, "R3D_SetScopeObserver") : LTNULL; }
+		bool bAtEye = false;
+		if (s_bScope && s_pfnO && GetConsoleFloat("VRScopeObserver", 1.0f) > 0.0f && g_pGameClientShell)
+		{
+			HLOCALOBJ hCam = g_pGameClientShell->GetCamera();
+			if (hCam)
+			{
+				LTVector vEye;
+				g_pLTClient->GetObjectPos(hCam, &vEye);
+				vEye += g_pGameClientShell->VRHeadOffsetNow();
+				bAtEye = (s_vScopeEye - vEye).Mag() < 0.15f * 58.75f;
+			}
+		}
+		static bool s_bWas = false;
+		if (bAtEye != s_bWas) { s_bWas = bAtEye; VRLog::Msg("VRScope: %s the eye - observer view %s", bAtEye ? "at" : "away from", bAtEye ? "through the scope" : "on the eye"); }
+		if (s_pfnO) s_pfnO(bAtEye ? 1 : 0);
+	}
 	if (!s_bScope) return;
 
 	// The eyepiece: a fan of 32 triangles, drawn as a list, uv over the whole
@@ -1372,23 +1396,25 @@ static void PublishScope(uint32 nFrame)
 // own surface.
 namespace
 {
-	const int kQuads = 4;
-	HSURFACE s_hQuadSurf[kQuads] = { LTNULL, LTNULL, LTNULL, LTNULL };
+	const int kQuads = 24;
+	HSURFACE s_hQuadSurf[kQuads] = { LTNULL };
 	LTVector s_vQuad[kQuads][4];
-	float    s_fQuadAlpha[kQuads] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	float    s_fQuadAlpha[kQuads] = { 1.0f };
+	bool     s_bQuadOver[kQuads] = { false };
 	int      s_nQuads = 0;
 }
-void VRPrims_SetSurfaceQuad(HSURFACE hSurf, const LTVector* pCorners, float fAlpha)
+void VRPrims_SetSurfaceQuad(HSURFACE hSurf, const LTVector* pCorners, float fAlpha, bool bOverWorld)
 {
 	if (!hSurf || !pCorners || s_nQuads >= kQuads) return;
 	s_hQuadSurf[s_nQuads] = hSurf;
 	for (int i = 0; i < 4; ++i) s_vQuad[s_nQuads][i] = pCorners[i];
 	s_fQuadAlpha[s_nQuads] = fAlpha;
+	s_bQuadOver[s_nQuads] = bOverWorld;
 	++s_nQuads;
 }
 namespace
 {
-	const int kBoxes = 3;
+	const int kBoxes = 12;	// the clip in hand, up to 8 dropped magazines, spares
 	LTVector s_vBox[kBoxes][8];
 	float    s_fBoxBody[kBoxes][3], s_fBoxTop[kBoxes][3];
 	float    s_fBoxAlpha[kBoxes];
@@ -1413,6 +1439,74 @@ void VRPrims_SetFadeBox(const LTVector* pCorners, float fAlpha)
 	s_bBoxFade[s_nBoxes] = true;
 	++s_nBoxes;
 }
+namespace
+{
+	bool     s_bVig = false;
+	LTVector s_vVigEye, s_vVigF, s_vVigR, s_vVigU;
+	float    s_fVigIn = 0.0f, s_fVigOut = 0.0f, s_fVigA = 0.0f;
+}
+void VRPrims_SetVignette(const LTVector& vEye, const LTVector& vFwd, const LTVector& vRight,
+						 const LTVector& vUp, float fInnerDeg, float fOuterDeg, float fAlpha)
+{
+	s_bVig = fAlpha > 0.005f;
+	s_vVigEye = vEye; s_vVigF = vFwd; s_vVigR = vRight; s_vVigU = vUp;
+	s_fVigIn = fInnerDeg; s_fVigOut = (fOuterDeg > fInnerDeg + 1.0f) ? fOuterDeg : fInnerDeg + 1.0f;
+	s_fVigA = (fAlpha > 1.0f) ? 1.0f : fAlpha;
+}
+static void PublishVignette()
+{
+	if (!s_bVig) return;
+	s_bVig = false;		// one frame's worth
+	// Rings at these angles from the forward axis, with these shares of the
+	// darkness: a smooth ramp from the inner angle to the outer, then solid to
+	// 89 degrees, past the edge of any headset's lens.
+	const int kRings = 6, kSeg = 48;
+	float aDeg[kRings], aK[kRings];
+	for (int i = 0; i < 5; ++i)
+	{
+		const float t = (float)i / 4.0f;
+		aDeg[i] = s_fVigIn + (s_fVigOut - s_fVigIn) * t;
+		aK[i] = t * t * (3.0f - 2.0f * t);
+	}
+	aDeg[5] = 89.0f; aK[5] = 1.0f;
+	if (aDeg[4] > 88.0f) aDeg[4] = 88.0f;
+	const float D = 10.0f * 58.75f;	// ten metres: no stereo depth to speak of
+	VRPrimRun* r = BeginRun(VRPRIM_T_TRIS, VRPRIM_F_NOTEX | VRPRIM_F_NOZREAD | VRPRIM_F_DIFFUSEALPHA, "", 3, LTNULL);
+	if (!r) return;
+	LTVector P[kRings][kSeg];
+	for (int i = 0; i < kRings; ++i)
+	{
+		const float a = aDeg[i] * 0.01745329f;
+		const float ca = cosf(a), sa = sinf(a);
+		for (int j = 0; j < kSeg; ++j)
+		{
+			const float b = (float)j * 6.2831853f / (float)kSeg;
+			P[i][j] = s_vVigEye + (s_vVigF * ca + (s_vVigR * cosf(b) + s_vVigU * sinf(b)) * sa) * D;
+		}
+	}
+	for (int i = 0; i + 1 < kRings; ++i)
+		for (int j = 0; j < kSeg; ++j)
+		{
+			const int j1 = (j + 1) % kSeg;
+			const LTVector* q[6] = { &P[i][j], &P[i + 1][j], &P[i + 1][j1], &P[i][j], &P[i + 1][j1], &P[i][j1] };
+			const float qa[6] = { aK[i], aK[i + 1], aK[i + 1], aK[i], aK[i + 1], aK[i] };
+			// both windings, so no side is culled away
+			for (int w = 0; w < 2; ++w)
+				for (int t = 0; t < 6; ++t)
+				{
+					const int tt = w ? (t / 3) * 3 + (2 - t % 3) : t;
+					VRPrimVert* v = AddVert(r);
+					if (!v) break;
+					v->fPos[0] = q[tt]->x; v->fPos[1] = q[tt]->y; v->fPos[2] = q[tt]->z;
+					v->fColour[0] = v->fColour[1] = v->fColour[2] = 0.0f;
+					v->fColour[3] = qa[tt] * s_fVigA;
+					v->fUV[0] = v->fUV[1] = 0.0f; v->fSize = 0.0f;
+				}
+		}
+	// The centre at the eye: sorted nearest, drawn after everything else.
+	EndRun(r, s_vVigEye);
+}
+
 static void PublishBoxes()
 {
 	for (int b = 0; b < s_nBoxes; ++b)
@@ -1457,36 +1551,86 @@ static void PublishBoxes()
 
 namespace
 {
-	const int kDiscs = 2;
+	const int kDiscs = 16;
 	LTVector s_vDiscC[kDiscs], s_vDiscX[kDiscs], s_vDiscY[kDiscs];
-	float    s_fDiscR[kDiscs], s_fDiscRGB[kDiscs][3], s_fDiscA[kDiscs];
+	float    s_fDiscRIn[kDiscs], s_fDiscR[kDiscs], s_fDiscA0[kDiscs], s_fDiscSpan[kDiscs];
+	float    s_fDiscRGB[kDiscs][3], s_fDiscA[kDiscs];
+	float    s_fDiscShape[kDiscs][VRPRIM_SHAPE_N];
+	bool     s_bDiscShaped[kDiscs];
 	int      s_nDiscs = 0;
+
+	// The shape's radius at an angle (degrees), between its samples.
+	float ShapeAt(const float* pShape, float fDeg)
+	{
+		const float fStep = 360.0f / (float)VRPRIM_SHAPE_N;
+		float f = fmodf(fDeg, 360.0f);
+		if (f < 0.0f) f += 360.0f;
+		const float x = f / fStep;
+		const int i0 = (int)x % VRPRIM_SHAPE_N, i1 = (i0 + 1) % VRPRIM_SHAPE_N;
+		const float t = x - floorf(x);
+		return pShape[i0] * (1.0f - t) + pShape[i1] * t;
+	}
+}
+void VRPrims_SetShapedSector(const LTVector& vC, const LTVector& vAx, const LTVector& vAy, const float* pShape,
+							 float fRIn, float fROut, float fDeg0, float fSpanDeg,
+							 const float* pRGB, float fAlpha)
+{
+	if (!pShape) { VRPrims_SetSector(vC, vAx, vAy, fRIn, fROut, fDeg0, fSpanDeg, pRGB, fAlpha); return; }
+	const int n = s_nDiscs;
+	VRPrims_SetSector(vC, vAx, vAy, fRIn, fROut, fDeg0, fSpanDeg, pRGB, fAlpha);
+	if (s_nDiscs == n + 1)
+	{
+		for (int i = 0; i < VRPRIM_SHAPE_N; ++i) s_fDiscShape[n][i] = pShape[i];
+		s_bDiscShaped[n] = true;
+	}
+}
+void VRPrims_SetSector(const LTVector& vC, const LTVector& vAx, const LTVector& vAy,
+					   float fRIn, float fROut, float fDeg0, float fSpanDeg,
+					   const float* pRGB, float fAlpha)
+{
+	if (!pRGB || s_nDiscs >= kDiscs || fROut <= fRIn || fSpanDeg == 0.0f) return;
+	s_bDiscShaped[s_nDiscs] = false;
+	s_vDiscC[s_nDiscs] = vC; s_vDiscX[s_nDiscs] = vAx; s_vDiscY[s_nDiscs] = vAy;
+	s_fDiscRIn[s_nDiscs] = fRIn > 0.0f ? fRIn : 0.0f; s_fDiscR[s_nDiscs] = fROut;
+	s_fDiscA0[s_nDiscs] = fDeg0; s_fDiscSpan[s_nDiscs] = fSpanDeg;
+	s_fDiscA[s_nDiscs] = fAlpha;
+	for (int a = 0; a < 3; ++a) s_fDiscRGB[s_nDiscs][a] = pRGB[a];
+	++s_nDiscs;
 }
 void VRPrims_SetDisc(const LTVector& vC, const LTVector& vAx, const LTVector& vAy, float fR,
 					 const float* pRGB, float fAlpha)
 {
-	if (!pRGB || s_nDiscs >= kDiscs) return;
-	s_vDiscC[s_nDiscs] = vC; s_vDiscX[s_nDiscs] = vAx; s_vDiscY[s_nDiscs] = vAy;
-	s_fDiscR[s_nDiscs] = fR; s_fDiscA[s_nDiscs] = fAlpha;
-	for (int a = 0; a < 3; ++a) s_fDiscRGB[s_nDiscs][a] = pRGB[a];
-	++s_nDiscs;
+	VRPrims_SetSector(vC, vAx, vAy, 0.0f, fR, 0.0f, 360.0f, pRGB, fAlpha);
 }
 static void PublishDiscs()
 {
-	const int kSeg = 48;
 	for (int d = 0; d < s_nDiscs; ++d)
 	{
 		VRPrimRun* r = BeginRun(VRPRIM_T_TRIS, VRPRIM_F_NOTEX | VRPRIM_F_DIFFUSEALPHA, "", 3, LTNULL);
 		if (!r) break;
-		for (int k = 0; k < kSeg; ++k)
+		// 48 segments round a whole circle, at least 2 for any slice
+		const float fSpan = s_fDiscSpan[d];
+		const bool bShaped = s_bDiscShaped[d];
+		int nSeg = (int)((bShaped ? (float)VRPRIM_SHAPE_N : 48.0f) * fabs(fSpan) / 360.0f + 0.999f);
+		if (nSeg < 2) nSeg = 2;
+		const float fR0 = s_fDiscRIn[d], fR1 = s_fDiscR[d];
+		for (int k = 0; k < nSeg; ++k)
 		{
-			const float a0 = 6.2831853f * (float)k / (float)kSeg, a1 = 6.2831853f * (float)(k + 1) / (float)kSeg;
-			const LTVector p0 = s_vDiscC[d];
-			const LTVector p1 = s_vDiscC[d] + (s_vDiscX[d] * (float)cos(a0) + s_vDiscY[d] * (float)sin(a0)) * s_fDiscR[d];
-			const LTVector p2 = s_vDiscC[d] + (s_vDiscX[d] * (float)cos(a1) + s_vDiscY[d] * (float)sin(a1)) * s_fDiscR[d];
+			const float fD0 = s_fDiscA0[d] + fSpan * (float)k / (float)nSeg;
+			const float fD1 = s_fDiscA0[d] + fSpan * (float)(k + 1) / (float)nSeg;
+			const float a0 = 0.01745329f * fD0, a1 = 0.01745329f * fD1;
+			// a shaped one: the radii are shares of the outline at that angle
+			const float k0 = bShaped ? ShapeAt(s_fDiscShape[d], fD0) : 1.0f;
+			const float k1 = bShaped ? ShapeAt(s_fDiscShape[d], fD1) : 1.0f;
+			const LTVector u0 = s_vDiscX[d] * (float)cos(a0) + s_vDiscY[d] * (float)sin(a0);
+			const LTVector u1 = s_vDiscX[d] * (float)cos(a1) + s_vDiscY[d] * (float)sin(a1);
+			const LTVector o0 = s_vDiscC[d] + u0 * (fR1 * k0), o1 = s_vDiscC[d] + u1 * (fR1 * k1);
+			const LTVector i0 = s_vDiscC[d] + u0 * (fR0 * k0), i1 = s_vDiscC[d] + u1 * (fR0 * k1);
+			// the quad between the radii (one triangle when the inside is the centre),
 			// both windings, so neither side is culled away
-			const LTVector* tri[6] = { &p0, &p1, &p2, &p0, &p2, &p1 };
-			for (int t = 0; t < 6; ++t)
+			const LTVector* tri[12] = { &i0, &o0, &o1, &i0, &o1, &o0, &i0, &o1, &i1, &i0, &i1, &o1 };
+			const int nTri = (fR0 > 0.0f) ? 12 : 6;
+			for (int t = 0; t < nTri; ++t)
 			{
 				VRPrimVert* v = AddVert(r);
 				if (!v) break;
@@ -1507,7 +1651,8 @@ static void PublishSurfaceQuad()
 	static const float kUV[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
 	for (int q = 0; q < s_nQuads; ++q)
 	{
-		VRPrimRun* r = BeginRun(VRPRIM_T_TRIS, VRPRIM_F_SURFACE | VRPRIM_F_CLAMP | VRPRIM_F_DIFFUSEALPHA,
+		VRPrimRun* r = BeginRun(VRPRIM_T_TRIS, VRPRIM_F_SURFACE | VRPRIM_F_CLAMP | VRPRIM_F_DIFFUSEALPHA
+								| (s_bQuadOver[q] ? VRPRIM_F_NOZREAD : 0),
 								"surface", 3, (HLOCALOBJ)s_hQuadSurf[q]);
 		if (!r) break;
 		for (int k = 0; k < 6; ++k)
@@ -1670,6 +1815,7 @@ void VRPrims_Publish(const LTVector& vEye, float fRange, uint32 nFrame)
 	PublishDiscs();			// before the panels drawn on them
 	PublishSurfaceQuad();
 	PublishBoxes();
+	PublishVignette();
 	s_pfn(&s_frame);
 
 	static uint32 s_nSaidAt = 0;

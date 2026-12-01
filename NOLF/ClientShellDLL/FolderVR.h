@@ -2,7 +2,7 @@
 //
 // Everything on it is a cvar this port already had. They were reachable only
 // by typing them on a command line, which meant that in practice nobody
-// changed any of them - requested in headset testing, 8 September: a VR
+// changed any of them - requested in a VR
 // options page on the pause menu, with a head bob toggle.
 //
 // Labels are literal strings rather than IDS_ ids on purpose: the menu text
@@ -55,7 +55,8 @@ public:
 
 protected:
 	void	AddOnOff(char* pLabel, LTBOOL* pb);
-	void	AddRange(char* pLabel, int* pn, int nMin, int nMax, int nStep);
+	void	AddRange(char* pLabel, int* pn, int nMin, int nMax, int nStep, int nDefault,
+					 int nOffset = 0, float fScale = 1.0f, int nDecimals = 0, const char* pSuffix = "");
 	void	FillBindRows();
 public:
 	// PHYSICAL PLAY (FOLDER_ID_VR_PHYSICAL): every part on (1) or off (0).
@@ -74,10 +75,21 @@ protected:
 	LTBOOL	m_bRoomScale;		// VRRoomScale
 	LTBOOL	m_bWallFade;		// VRWallFade
 	LTBOOL	m_bAmmoOnGun;		// VRAmmoOnGun
+	// HANDS IN THE WORLD (FOLDER_ID_VR_WORLD)
+	LTBOOL	m_bPassGun;			// VRPassGun
+	int		m_nGunWeight;		// VRGunWeight: 0 off, 1 light, 2 heavy
+	int		m_nReloadHints;		// row: 0 until learned (1), 1 always (2), 2 off (0)
+	LTBOOL	m_bMagazines;		// VRMagazines
+	LTBOOL	m_bGrabFar;			// VRGrabFar
+	LTBOOL	m_bCatchGrenade;	// VRCatchGrenade
+	LTBOOL	m_bUseByHand;		// VRUseByHand
+	LTBOOL	m_bClimbByHand;		// VRClimbByHand
+	LTBOOL	m_bSwimByArms;		// VRSwimByArms
 	int		m_nPhysPreset;		// 0 buttons, 1 physical, 2 custom (shown only)
 
 	// CONTROLS (FOLDER_ID_VR_CONTROLS only)
 	CLTGUITextItemCtrl*	m_pBindHeader;
+	CLTGUITextItemCtrl*	m_pHolo[3];		// the Holodeck rows (VRFeatures), greyed out of a level
 	CVRBindCtrl*		m_pBindRows[VRBinds::ACT_COUNT];
 	int					m_nBind[VRBinds::ACT_COUNT];	// Pad per action, as shown
 	bool				m_bBindFrame;					// the map shown is the Frame's
@@ -90,6 +102,9 @@ protected:
 	LTBOOL	m_bSteerHands;		// VRVehicleSteer: hold both grips to steer a vehicle
 	LTBOOL	m_bLeftorium;		// VRLeftorium: left-handed play (the hands swap)
 	LTBOOL	m_bSwapSticks;		// VRSwapSticks: move on the right, turn on the left
+	int		m_nTriggerPull;		// VRTriggerPull x100
+	int		m_nStickDead;		// VRStickDeadzone x100
+	int		m_nStickFull;		// VRStickFull x100
 	int		m_nWalkDir;			// VRWalkDir: 0 body, 1 head, 2 off hand (VRWalk.h)
 	LTBOOL	m_bAnalogWalk;		// VRAnalogWalk: the stick's push sets the speed
 
@@ -100,6 +115,16 @@ protected:
 	LTBOOL	m_bRumble;			// VRHaptics: the controllers buzz on firing and on being hit
 	LTBOOL	m_bHudHide;			// VRHudHide: no health/armor/ammo readout (they are on her hand)
 	LTBOOL	m_bMatchRefresh;	// VRMatchRefresh: run at the headset's refresh rate, next launch
+	// GRAPHICS (FOLDER_ID_VR_GRAPHICS)
+	int		m_nRefreshIdx;		// the Refresh rate row: an index into m_fRefreshList
+	int		m_nRefreshCount;	// the rates the headset offers, lowest first (0: no choice)
+	float	m_fRefreshList[8];
+	class CCycleCtrl* m_pRefreshCtrl;	// that row, on the Graphics page only
+	int		m_nAntiAlias;		// row: 0 off, 1 2x, 2 4x, 3 8x (StubMSAA 1/2/4/8, next launch)
+	LTBOOL	m_bShowStats;		// VRShowStats: frame rate, missed frames, eye size
+	LTBOOL	m_bScopeObserver;	// VRScopeObserver: the desktop view through a scope at the eye
+	int		m_nVignette;		// VRVignette: 0 off, 1 light, 2 strong
+	int		m_nDamageDir;		// row: 0 Directional (VRDamageDir 1), 1 Classic (0)
 	int		m_nRumbleStrength;	// VRHapticsStrength: percent of the game's own pulses
 	int		m_nGunPos[3];		// VRGunPosForward/Up/Right + 10: the player's nudge, cm
 	LTBOOL	m_bCateHands;		// VRCateHands: Cate's own articulated hands (VRHands.cpp)
@@ -117,6 +142,11 @@ protected:
 	LTBOOL	m_bDebugArsenal;
 	LTBOOL	m_bDebugPos;
 	LTBOOL	m_bVRCaptions;
+	int		m_nHudFollow;	// HUD row: 0 follows you, 1 fixed in the room, 2 locked to your view
+	LTBOOL	m_bNameTag;		// "[VR] " in front of the online name
+	LTBOOL	m_bCallouts;	// First Blood, Double Kill, sprees online (VRMatch.h)
+	LTBOOL	m_bMatchTable;	// the match on a table when the player dies online (VRTable.h)
+	LTBOOL	m_bMatchPause;	// and behind the menu online, where the match keeps running
 	int		m_nAimDotSize;		// hundredths
 
 	// THE PICTURE
@@ -129,6 +159,12 @@ protected:
 	int		m_nMenuSize;		// the menu screen's width, percent of 3.2 m, next launch
 	int		m_nMenuDist;		// the menu screen's distance, cm, next launch
 	LTBOOL	m_bSpectator;		// the steadied desktop view, next launch
+
+	// SAVES AND UPDATES (FOLDER_ID_VR_SAVES, VRServices.h)
+	int		m_nAutosave;		// row: 0 off, 1 every 5 min, 2 every 10, 3 every 15 (VRAutosave minutes)
+	LTBOOL	m_bUpdateCheck;		// VRUpdateCheck
+	LTBOOL	m_bDiscord;			// VRDiscord: the Discord status
+
 };
 
 #endif

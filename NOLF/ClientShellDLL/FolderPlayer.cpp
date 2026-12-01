@@ -10,6 +10,7 @@
 #include "NetDefs.h"
 #include "MsgIds.h"
 #include "CommonUtilities.h"
+#include "VRLog.h"
 
 #include "GameClientShell.h"
 extern CGameClientShell* g_pGameClientShell;
@@ -31,7 +32,7 @@ namespace
 		CMD_HEAD_CHANGE
 	};
 
-	const int kConnectSpeeds[4] = {4, 10, 20, 30};
+	const int kConnectSpeeds[4] = {4, 10, 20, 60};	// VR: the top one is the server's own 60
 	int nInitConnect = 0;
 
 }
@@ -59,6 +60,7 @@ CFolderPlayer::CFolderPlayer()
 	m_bIgnoreTaunts = LTFALSE;
 	m_nTargetNameSize = 0;
 	m_nTargetNameTransparency = 100;
+	m_nValueColumn = 0;
 }
 
 CFolderPlayer::~CFolderPlayer()
@@ -69,7 +71,7 @@ CFolderPlayer::~CFolderPlayer()
 LTBOOL CFolderPlayer::Build()
 {
 
-	CreateTitle(IDS_TITLE_PLAYER_SETUP);
+	CreateTitle("Player Customization");
 
     g_vtPlayerModel.Init(g_pLTClient, "NetPlayerModel", "Hero,action", 0.0f);
     g_vtPlayerTeam.Init(g_pLTClient, "NetPlayerTeam", LTNULL, 0.0f);
@@ -77,6 +79,16 @@ LTBOOL CFolderPlayer::Build()
     g_vtTargetNameSize.Init(g_pLTClient, "TargetNameSize", LTNULL, 0.0f);
 
 	LTFLOAT yr = g_pInterfaceResMgr->GetYRatio();
+
+	// THE VALUE COLUMN, MEASURED (CBaseFolder::LabelColumn). The authored
+	// columns (200 and 225) were sized for the 640x480 small font; with the
+	// large screen-ratio sheets the longer labels ran into their own values.
+	int nCol = (int)(225 * yr);
+	{
+		static const int kLabels[] = { IDS_PLAYER_NAME, IDS_AUTOSWITCH_WEAPONS, IDS_AUTOSWITCH_AMMO, IDS_IGNORE_TAUNTS, IDS_CONNECT_SPEED, IDS_PLAYER_TEAM, IDS_TARGETNAMETRANSPARENCY, IDS_TARGETNAMESIZE, IDS_PLAYER_MODEL, IDS_PLAYER_SKIN, IDS_PLAYER_HEAD };
+		nCol = LabelColumn(nCol, kLabels, sizeof(kLabels) / sizeof(kLabels[0]));
+	}
+	m_nValueColumn = nCol;
 
 	m_pLabel = CreateTextItem(IDS_PLAYER_NAME, CMD_EDIT_NAME, IDS_HELP_PLAYER_NAME);
 
@@ -89,50 +101,50 @@ LTBOOL CFolderPlayer::Build()
 
     LTIntPt offset(0,0);
     m_pNameGroup->AddControl(m_pLabel,offset,LTTRUE);
-	offset.x = 200 * yr;
+	offset.x = nCol;
     m_pNameGroup->AddControl(m_pEdit,offset,LTFALSE);
 
 	AddBlankLine();
 
-	CToggleCtrl* pToggle = AddToggle(IDS_AUTOSWITCH_WEAPONS, IDS_HELP_AUTOSWITCH_WEAPONS, 225 * yr, &m_bAutoSwitchWeapons );
+	CToggleCtrl* pToggle = AddToggle(IDS_AUTOSWITCH_WEAPONS, IDS_HELP_AUTOSWITCH_WEAPONS, nCol, &m_bAutoSwitchWeapons );
 	pToggle->SetOnString(IDS_ON);
 	pToggle->SetOffString(IDS_OFF);
 
-	pToggle = AddToggle(IDS_AUTOSWITCH_AMMO, IDS_HELP_AUTOSWITCH_AMMO, 225 * yr, &m_bAutoSwitchAmmo );
+	pToggle = AddToggle(IDS_AUTOSWITCH_AMMO, IDS_HELP_AUTOSWITCH_AMMO, nCol, &m_bAutoSwitchAmmo );
 	pToggle->SetOnString(IDS_ON);
 	pToggle->SetOffString(IDS_OFF);
 
-	pToggle = AddToggle(IDS_IGNORE_TAUNTS, IDS_HELP_IGNORE_TAUNTS, 225 * yr, &m_bIgnoreTaunts );
+	pToggle = AddToggle(IDS_IGNORE_TAUNTS, IDS_HELP_IGNORE_TAUNTS, nCol, &m_bIgnoreTaunts );
 	pToggle->SetOnString(IDS_YES);
 	pToggle->SetOffString(IDS_NO);
 
-	CCycleCtrl *pCycle = AddCycleItem(IDS_CONNECT_SPEED,IDS_CONNECT_SPEED,200 * yr,25,&m_nConnect);
+	CCycleCtrl *pCycle = AddCycleItem(IDS_CONNECT_SPEED,IDS_CONNECT_SPEED,nCol - 25,25,&m_nConnect);
 	pCycle->AddString(IDS_CONNECT_VSLOW);
 	pCycle->AddString(IDS_CONNECT_SLOW);
 	pCycle->AddString(IDS_CONNECT_MEDIUM);
 	pCycle->AddString(IDS_CONNECT_FAST);
 
-	pCycle = AddCycleItem(IDS_PLAYER_TEAM,IDS_HELP_PLAYER_TEAM,200 * yr,25,&m_nTeam);
+	pCycle = AddCycleItem(IDS_PLAYER_TEAM,IDS_HELP_PLAYER_TEAM,nCol - 25,25,&m_nTeam);
 	pCycle->AddString(IDS_PLAYER_EITHER);
 	pCycle->AddString(IDS_PLAYER_UNITY);
 	pCycle->AddString(IDS_PLAYER_HARM);
 
-	CSliderCtrl* pSlider = AddSlider(IDS_TARGETNAMETRANSPARENCY, IDS_TARGETNAMETRANSPARENCY_HELP, 225 * yr, 200, &m_nTargetNameTransparency);
+	CSliderCtrl* pSlider = AddSlider(IDS_TARGETNAMETRANSPARENCY, IDS_TARGETNAMETRANSPARENCY_HELP, nCol, 200, &m_nTargetNameTransparency);
 	pSlider->SetSliderRange(0, 100);
 	pSlider->SetSliderIncrement(5);
 
-	pCycle = AddCycleItem(IDS_TARGETNAMESIZE,IDS_TARGETNAMESIZE_HELP,200 * yr,25,&m_nTargetNameSize);
+	pCycle = AddCycleItem(IDS_TARGETNAMESIZE,IDS_TARGETNAMESIZE_HELP,nCol - 25,25,&m_nTargetNameSize);
 	pCycle->AddString(IDS_SMALL);
 	pCycle->AddString(IDS_MEDIUM);
 	pCycle->AddString(IDS_LARGE);
 
-	m_pModelCtrl = AddCycleItem(IDS_PLAYER_MODEL,IDS_HELP_PLAYER_MODEL,200 * yr,25,&m_nModNum);
+	m_pModelCtrl = AddCycleItem(IDS_PLAYER_MODEL,IDS_HELP_PLAYER_MODEL,nCol - 25,25,&m_nModNum);
 	m_pModelCtrl->NotifyOnChange(CMD_MODEL_CHANGE,this);
 
-	m_pSkinCtrl = AddCycleItem(IDS_PLAYER_SKIN,IDS_HELP_PLAYER_SKIN,200 * yr,25,&m_nSkinNum);
+	m_pSkinCtrl = AddCycleItem(IDS_PLAYER_SKIN,IDS_HELP_PLAYER_SKIN,nCol - 25,25,&m_nSkinNum);
 	m_pSkinCtrl->NotifyOnChange(CMD_SKIN_CHANGE,this);
 
-	m_pHeadCtrl = AddCycleItem(IDS_PLAYER_HEAD,IDS_HELP_PLAYER_HEAD,200 * yr,25,&m_nHeadNum);
+	m_pHeadCtrl = AddCycleItem(IDS_PLAYER_HEAD,IDS_HELP_PLAYER_HEAD,nCol - 25,25,&m_nHeadNum);
 	m_pHeadCtrl->NotifyOnChange(CMD_HEAD_CHANGE,this);
 
 	// Make sure to call the base class
@@ -404,6 +416,80 @@ void CFolderPlayer::UpdateInterfaceSFX()
 }
 
 
+// THE CHARACTER STANDS CLEAR OF THE OPTIONS. The authored CharPos put her at
+// about x 440 of the 640 layout: beside the options with the small font,
+// underneath them with the large sheets, where the measured value column plus
+// the widest value reach past 500. So she moves right, to stand just past the
+// widest value, never left of where the layout put her and never so far right
+// that she leaves the picture: the interface camera shows layout x up to about
+// 692, and she is about 70 wide, so 650 is the furthest. The test58 recording
+// checks the numbers below: her centre drew at layout x 441 from the authored
+// x 26 at z 80, which is (441 - 320) / 0.325 = 372 layout units per tangent.
+//
+// Layout x to model x: the interface camera is 90 degrees across and the menu
+// panel's eye fits it to its width, so a tangent of 1 is the eye's edge. On the
+// panel the 640 layout covers 1100 of the eye's 1280 pixels (measured on a desk
+// pair of the main menu: Single player at layout x 54 drew at 202 px, layout
+// y 148..212 at 545..655 px), so half the eye is 372 layout units and
+// x_model = (x_layout - 320) / 372 * z.
+static int VRMeasure(CLTGUIFont* pFont, HSTRING hStr)
+{
+	if (!pFont || !hStr) return 0;
+	// See CBaseFolder::LabelColumn: measure a second live string first, or the
+	// font's one-entry cache can hand back the previous string's width.
+	HSTRING hPrime = g_pLTClient->CreateString((char*)"|");
+	if (hPrime) pFont->GetTextExtents(hPrime);
+	const LTIntPt sz = pFont->GetTextExtents(hStr);
+	if (hPrime) g_pLTClient->FreeString(hPrime);
+	return sz.x;
+}
+
+LTFLOAT CFolderPlayer::VRCharClearOfOptions(LTFLOAT fAuthoredX, LTFLOAT fZ)
+{
+	if (fZ <= 1.0f || !g_pInterfaceResMgr) return fAuthoredX;
+	const LTFLOAT yr = g_pInterfaceResMgr->GetYRatio();
+	if (yr <= 0.0f) return fAuthoredX;
+	CLTGUIFont* pFont = GetDefaultFont();
+	int nWidest = 0;
+	CLTGUITextItemCtrl* aCtrls[3] = { m_pModelCtrl, m_pSkinCtrl, m_pHeadCtrl };
+	for (int c = 0; c < 3; ++c)
+	{
+		if (!aCtrls[c]) continue;
+		for (int i = 0; i < aCtrls[c]->GetNumStrings(); ++i)
+		{
+			const int w = VRMeasure(pFont, aCtrls[c]->GetString(i));
+			if (w > nWidest) nWidest = w;
+		}
+	}
+	static const int kValues[] = { IDS_CONNECT_VSLOW, IDS_CONNECT_SLOW, IDS_CONNECT_MEDIUM, IDS_CONNECT_FAST, IDS_PLAYER_EITHER, IDS_PLAYER_UNITY, IDS_PLAYER_HARM, IDS_SMALL, IDS_MEDIUM, IDS_LARGE, IDS_ON, IDS_OFF, IDS_YES, IDS_NO };
+	for (int i = 0; i < (int)(sizeof(kValues) / sizeof(kValues[0])); ++i)
+	{
+		HSTRING hStr = g_pLTClient->FormatString(kValues[i]);
+		if (!hStr) continue;
+		const int w = VRMeasure(pFont, hStr);
+		g_pLTClient->FreeString(hStr);
+		if (w > nWidest) nWidest = w;
+	}
+	const LTRect rPage = g_pLayoutMgr->GetFolderPageRect((eFolderID)m_nFolderID);
+	const LTFLOAT fRight = (LTFLOAT)rPage.left + (LTFLOAT)(m_nValueColumn + nWidest) / yr;
+	const LTFLOAT kHalfEye = 372.0f;
+	const LTFLOAT fAuthored = 320.0f + fAuthoredX / fZ * kHalfEye;
+	// Half her width at this distance and scale is 35 layout units (test58
+	// recording: 70 across).
+	LTFLOAT fWant = fRight + 45.0f;
+	if (fWant < fAuthored) fWant = fAuthored;
+	if (fWant > 650.0f) fWant = 650.0f;
+	const LTFLOAT fX = (fWant - 320.0f) / kHalfEye * fZ;
+	static LTFLOAT s_fSaid = -9999.0f;
+	if (s_fSaid != fX)
+	{
+		s_fSaid = fX;
+		VRLog::Msg("PlayerCustomization: values column %d px, widest value %d px, options end at %.0f of 640;"
+				   " character at %.0f (authored %.0f), model x %.1f", m_nValueColumn, nWidest, fRight, fWant, fAuthored, fX);
+	}
+	return fX;
+}
+
 LTBOOL   CFolderPlayer::CreatePlayerModel(LTBOOL bNewSkin /* = LTTRUE */)
 {
 	HOBJECT hCamera = g_pGameClientShell->GetInterfaceCamera();
@@ -533,6 +619,7 @@ LTBOOL   CFolderPlayer::CreatePlayerModel(LTBOOL bNewSkin /* = LTTRUE */)
 	VEC_MULSCALAR(vScale, vScale, g_pLayoutMgr->GetFolderCustomFloat((eFolderID)m_nFolderID,"CharScale"));
 
     LTVector vModPos = g_pLayoutMgr->GetFolderCustomVector((eFolderID)m_nFolderID,"CharPos");
+	vModPos.x = VRCharClearOfOptions(vModPos.x, vModPos.z);
     LTFLOAT fRot = g_pLayoutMgr->GetFolderCustomFloat((eFolderID)m_nFolderID,"CharRotation");
 	fRot  = MATH_PI + DEG2RAD(fRot);
     g_pLTClient->RotateAroundAxis(&rRot, &vU, fRot);

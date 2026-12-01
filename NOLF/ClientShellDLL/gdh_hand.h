@@ -1,10 +1,11 @@
 // Shared with the Game Or Die Hands runtime (runtime/gdh_hand.h).
-// gdh_hand.h: Game Or Die Hands runtime: load a .gdh hand, pose its fingers from controller
+// gdh_hand.h - Game Or Die Hands runtime: load a .gdh hand, pose its fingers from controller
 // input, and produce skinning matrices. Engine-neutral, header-only, no dependencies.
 //
 //   gdh::Hand hand;
 //   hand.Load("hand_r.gdh");                        // once
 //   gdh::FingerDriver drv; drv.Bind(hand);          // once
+//   gdh::ApplyHandState(hand, kinds, state, input); // every frame, optional: what the hand is doing -> input
 //   drv.Update(input, dt, hand);                    // every frame: input -> finger pose
 //   hand.Skin();                                    // model-space skinning matrices in hand.skin[]
 //
@@ -217,12 +218,22 @@ struct HandInput {
     bool  triggerTouch = false; // /input/trigger/touch
     float grip = 0;             // /input/squeeze/value
     bool  thumbTouch = false;   // any of thumbstick/thumbrest/a/b/x/y touch
+    // Optional: hold a gun. holdPose = a gun-holding key pose's index (Hand::FindPose("PistolHold") etc.) to close
+    // the hand toward instead of the fist; holdPullPose = its "<name> Pull" pose (the index at full trigger travel),
+    // or -1 for a hold with no trigger (a support hand). -1 / -1 (the default) = no hold: FingerDriver behaves
+    // exactly as it always has.
+    int holdPose = -1;
+    int holdPullPose = -1;
 };
 
 // Turns controller input into a finger pose by blending key poses per finger:
 // index follows the trigger, middle/ring/little follow the grip, the thumb lies down when
 // touching a button and stands up (thumbs-up) when the hand is closed without touching.
 // Pose names are the source rig's; override them before Bind() for another rig.
+// With a hold (HandInput::holdPose >= 0): every finger and the thumb close from the open pose toward the hold pose
+// as the grip rises, reaching it at holdFullGrip; with a pull pose the index instead rests on the trigger (the hold
+// pose's index) as the trigger is touched and curls on to the pull pose as the trigger goes to 1 - pass the RAW
+// trigger value here (no scaling: the pull pose already stops at the trigger's travel).
 struct FingerDriver {
     const char* openPose = "Grip 5";      // relaxed open hand
     const char* fistPose = "Grip";        // closed hand
@@ -232,8 +243,10 @@ struct FingerDriver {
     // How far into the fist pose a full squeeze goes. At 1.0 the fingertips of our slender hands
     // sink 2-3.5 mm into the palm (tests/fist_depth.py); they first touch at 0.92.
     float fistLimit = 0.92f;
+    float holdFullGrip = 0.85f;           // with a hold: the grip value at which the hand is fully round the gun
 
     int open = -1, fist = -1, thumbUp = -1;
+    int hold = -1, holdPull = -1;         // from the last Update's HandInput
     std::vector<Finger> fingerOf;
     float wIndex = 0, wGrip = 0, wThumbDown = 0, wThumbUp = 0;
 
@@ -259,11 +272,14 @@ struct FingerDriver {
         wGrip = Approach(wGrip, in.grip, dt, smoothTime * 0.5f);
         wThumbDown = Approach(wThumbDown, tThumbDown, dt, smoothTime);
         wThumbUp = Approach(wThumbUp, tThumbUp, dt, smoothTime);
+        hold = (in.holdPose >= 0 && in.holdPose < (int)h.poses.size()) ? in.holdPose : -1;
+        holdPull = (hold >= 0 && in.holdPullPose >= 0 && in.holdPullPose < (int)h.poses.size()) ? in.holdPullPose : -1;
         Apply(h);
     }
 
     void Apply(Hand& h) const {
         if (open < 0) return;
+        if (hold >= 0) { ApplyHold(h); return; }
         const auto& O = h.poses[open].bones; const auto& F = h.poses[fist].bones; const auto& U = h.poses[thumbUp].bones;
         for (size_t i = 0; i < h.bones.size(); ++i) {
             BoneTR r = O[i];
@@ -284,7 +300,177 @@ struct FingerDriver {
             h.local[i] = r;
         }
     }
+
+    // The hand round a gun: open -> hold by the grip; the index on the trigger (rest -> pull) when the hold has a pull.
+    void ApplyHold(Hand& h) const {
+        const auto& O = h.poses[open].bones; const auto& H = h.poses[hold].bones;
+        float g = holdFullGrip > 0 ? std::fmin(std::fmax(wGrip / holdFullGrip, 0.0f), 1.0f) : 1.0f;
+        for (size_t i = 0; i < h.bones.size(); ++i) {
+            BoneTR r = O[i];
+            if (fingerOf[i] == kIndex && holdPull >= 0) {
+                const auto& P = h.poses[holdPull].bones;
+                float rest = indexRestOnTrigger > 0 ? indexRestOnTrigger : 1.0f;
+                float tRest = std::fmin(std::fmax(wIndex / rest, 0.0f), 1.0f);
+                float tPull = rest < 1 ? std::fmin(std::fmax((wIndex - rest) / (1 - rest), 0.0f), 1.0f) : 0.0f;
+                r.rot = Slerp(Slerp(O[i].rot, H[i].rot, tRest), P[i].rot, tPull);
+                r.pos = Lerp(Lerp(O[i].pos, H[i].pos, tRest), P[i].pos, tPull);
+            } else if (fingerOf[i] != kNotFinger) {
+                r.rot = Slerp(O[i].rot, H[i].rot, g); r.pos = Lerp(O[i].pos, H[i].pos, g);
+            }
+            h.local[i] = r;
+        }
+    }
 };
+
+// The kinds of pose a port can ask for before its guns are fitted (docs/POSE-KINDS.md).
+enum class PoseKind { Relaxed, Fist, Point, ThumbsUp, OpenReach, Pistol, TwoHand, Foregrip, Magazine, Grenade, Melee, Tool, Count };
+
+// One hand's kind table: which of its poses stands for each kind. Empty = a gap, the fallback takes over. Start from the
+// names every hand has; a pose_kinds.txt beside the .gdh (holds/kinds/) fills in the rest, one "<kind> <pose name>" a line.
+struct PoseKinds {
+    std::string pose[(int)PoseKind::Count];
+    std::string error;
+
+    PoseKinds() {
+        pose[(int)PoseKind::Relaxed] = "Grip 5"; pose[(int)PoseKind::Fist] = "Grip";
+        pose[(int)PoseKind::Point] = "Sign_Point"; pose[(int)PoseKind::ThumbsUp] = "Thumb";
+    }
+
+    static const char* Name(PoseKind k) {
+        static const char* const names[(int)PoseKind::Count] = { "relaxed", "fist", "point", "thumbs_up", "open_reach", "pistol",
+            "two_hand", "foregrip", "magazine", "grenade", "melee", "tool" };
+        return names[(int)k];
+    }
+
+    bool LoadText(const char* text) {
+        const char* p = text;
+        while (*p) {
+            const char* end = p;
+            while (*end && *end != '\n') ++end;
+            std::string line(p, end);
+            p = *end ? end + 1 : end;
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (line.empty() || line[0] == '#') continue;
+            size_t sp = line.find(' ');
+            if (sp == std::string::npos) { error = "no pose on line: " + line; return false; }
+            std::string kind = line.substr(0, sp);
+            int k = 0;
+            while (k < (int)PoseKind::Count && kind != Name((PoseKind)k)) ++k;
+            if (k == (int)PoseKind::Count) { error = "unknown kind: " + kind; return false; }
+            pose[k] = line.substr(line.find_first_not_of(' ', sp));
+        }
+        return true;
+    }
+
+    bool Load(const char* path) {
+        FILE* f = fopen(path, "rb");
+        if (!f) { error = std::string("cannot open ") + path; return false; }
+        std::string text;
+        char buf[1024];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) text.append(buf, n);
+        fclose(f);
+        return LoadText(text.c_str());
+    }
+};
+
+// What one hand is doing this frame, as the port tells it (the hookup in docs/PORTING.md). A hand reaching for a holster
+// is still whatever it was until the draw is answered. A magazine is Holding with kind Magazine.
+enum class HandDoing { Empty, Holding, Supporting, Climbing, OnVehicle };
+
+struct HandState {
+    HandDoing doing = HandDoing::Empty;
+    const char* hold = nullptr;           // the game's own hold for this gun or item (support hold when Supporting), if any
+    PoseKind kind = PoseKind::Pistol;     // Holding: what it is. Supporting always takes Foregrip after its own hold
+};
+
+// Which step of the order in docs/POSE-KINDS.md gave the pose, for a port's log.
+enum class PoseSource { Controller, OwnHold, Kind, FallbackKind, ClosedHand };
+
+// The kind's pose in this hand, or its fallback kind's; -1 for a gap with neither. usedFallback may be null.
+inline int PoseOfKind(const Hand& h, const PoseKinds& kinds, PoseKind k, bool* usedFallback = nullptr) {
+    if (usedFallback) *usedFallback = false;
+    const std::string& name = kinds.pose[(int)k];
+    int p = name.empty() ? -1 : h.FindPose(name.c_str());
+    if (p >= 0) return p;
+    PoseKind fall = k == PoseKind::OpenReach ? PoseKind::Relaxed : k == PoseKind::TwoHand ? PoseKind::Pistol : k;
+    if (fall == k) return -1;
+    if (usedFallback) *usedFallback = true;
+    return PoseOfKind(h, kinds, fall);
+}
+
+// A hold's "<name> Pull" pose, or -1.
+inline int PullOf(const Hand& h, int pose) {
+    if (pose < 0) return -1;
+    const std::string& name = h.poses[pose].name;
+    for (size_t i = 0; i < h.poses.size(); ++i) {
+        const std::string& p = h.poses[i].name;
+        if (p.size() == name.size() + 5 && !p.compare(0, name.size(), name) && !p.compare(name.size(), 5, " Pull")) return (int)i;
+    }
+    return -1;
+}
+
+// Turn what the hand is doing into FingerDriver's input: call it after filling `in` from the controller, before Update().
+// It only chooses a pose and how far the hand closes; it never names a bone or bends a finger. Empty leaves `in` alone.
+inline PoseSource ApplyHandState(const Hand& h, const PoseKinds& kinds, const HandState& s, HandInput& in) {
+    if (s.doing == HandDoing::Empty) return PoseSource::Controller;
+    auto closed = [&in]() { in.trigger = 1; in.triggerTouch = true; in.grip = 1; in.thumbTouch = true; in.holdPose = in.holdPullPose = -1; };
+    if (s.doing == HandDoing::Climbing || s.doing == HandDoing::OnVehicle) { closed(); return PoseSource::ClosedHand; }
+
+    PoseSource source = PoseSource::OwnHold;
+    int pose = s.hold ? h.FindPose(s.hold) : -1;
+    if (pose < 0) {
+        bool fell = false;
+        pose = PoseOfKind(h, kinds, s.doing == HandDoing::Supporting ? PoseKind::Foregrip : s.kind, &fell);
+        source = fell ? PoseSource::FallbackKind : PoseSource::Kind;
+    }
+    if (s.doing == HandDoing::Supporting) {
+        if (pose < 0) { closed(); return PoseSource::ClosedHand; }
+        in.holdPose = pose; in.holdPullPose = -1; in.grip = 1; in.thumbTouch = true;
+        return source;
+    }
+    in.grip = std::fmax(in.grip, 0.85f); in.thumbTouch = true; in.triggerTouch = true;
+    in.holdPose = pose; in.holdPullPose = PullOf(h, pose);
+    return pose < 0 ? PoseSource::ClosedHand : source;
+}
+
+// Optional, for hands with a forearm skinned to the Palm joint (the Doom Slayer's): turn the forearm about
+// the wrist by `deg` about the hand's own x axis (+ swings it toward the little-finger side, where the
+// player's real arm is when a port turns the hand onto a gun with the AIM pose; the left hand takes the
+// same sign - a turn about x survives the mirror). Call after FingerDriver::Update, before Skin(). Every
+// pose leaves the Palm joint at rest, so deg = 0 is exactly the hand as it was. Returns false if the rig has
+// no Palm joint. pivot: the wrist, hand space, metres.
+inline bool SwingForearm(Hand& h, float deg, Vec3 pivot = {0.0f, 0.0f, 0.014f}) {
+    int p = -1;
+    for (size_t i = 0; i < h.bones.size(); ++i) if (!strncmp(h.bones[i].name, "Palm", 4)) { p = (int)i; break; }
+    if (p < 0) return false;
+    auto qmul = [](Quat a, Quat b) {
+        return Quat{a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y, a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+                    a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w, a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z};
+    };
+    auto rot = [&](Quat q, Vec3 v) {
+        Quat r = qmul(qmul(q, Quat{v.x, v.y, v.z, 0}), Quat{-q.x, -q.y, -q.z, q.w});
+        return Vec3{r.x, r.y, r.z};
+    };
+    // a rigid transform as (t, q): x -> q x + t
+    struct RT { Vec3 t; Quat q; };
+    auto comp = [&](RT a, RT b) { Vec3 bt = rot(a.q, b.t); return RT{{a.t.x + bt.x, a.t.y + bt.y, a.t.z + bt.z}, qmul(a.q, b.q)}; };
+    auto inv = [&](RT a) { Quat qi{-a.q.x, -a.q.y, -a.q.z, a.q.w}; Vec3 t = rot(qi, a.t); return RT{{-t.x, -t.y, -t.z}, qi}; };
+    // the parent's model transform, from the current locals
+    RT W{{0, 0, 0}, {0, 0, 0, 1}};
+    std::vector<int> chain;
+    for (int b = h.bones[p].parent; b >= 0; b = h.bones[b].parent) chain.push_back(b);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) W = comp(W, RT{h.local[*it].pos, h.local[*it].rot});
+    const float a = deg * 3.14159265358979f / 180.0f;
+    const Quat qs{std::sin(a / 2), 0, 0, std::cos(a / 2)};
+    const Vec3 rp = rot(qs, pivot);
+    const RT S{{pivot.x - rp.x, pivot.y - rp.y, pivot.z - rp.z}, qs};
+    const RT L{h.bones[p].rest.pos, h.bones[p].rest.rot};
+    const RT out = comp(comp(comp(inv(W), S), W), L);
+    h.local[p].pos = out.t;
+    h.local[p].rot = Normalize(out.q);
+    return true;
+}
 
 // Where the hand sits relative to the controller's OpenXR GRIP pose (right hand values; the left
 // mirrors X, yaw and roll). Default from tools/fit_grip.py: the palm centroid on the grip origin, as

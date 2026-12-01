@@ -53,6 +53,8 @@ protected:
 	char	m_szModName[128];
 	char	m_szStyleName[128];
 	int		m_nTargetNameTransparency;
+	int		m_nValueColumn;	// VR: the measured value column, px
+	LTFLOAT	VRCharClearOfOptions(LTFLOAT fAuthoredX, LTFLOAT fZ);
 	int		m_nTargetNameSize;
 	int		m_nModNum;
 	int		m_nSkinNum;

@@ -180,6 +180,60 @@ void Step(HOBJECT hObj, float fYaw, bool bAllowed)
 		VRLog::Msg("VRRoom: body walked %.3f m with the head (carried %.2f %.2f m)", fMoved, s_fCarryX, s_fCarryZ);
 }
 
+void Vignette(const LTVector& vEye, const LTRotation& rView, bool bPlaying)
+{
+	static float s_fK = 0.0f;			// 0..1, how strongly the edges are dark now
+	static float s_fSnapLeft = 0.0f;	// a snap turn holds it up briefly
+	static bool  s_bTurnWas = false;
+	static float s_fLast = -1.0f;
+	const int nMode = (int)(GetConsoleFloat("VRVignette", 0.0f) + 0.5f);
+	const float fNow = g_pLTClient->GetTime();
+	float fDt = (s_fLast < 0.0f) ? 0.0f : fNow - s_fLast;
+	s_fLast = fNow;
+	if (fDt < 0.0f || fDt > 0.1f) fDt = 0.0f;
+	if (nMode <= 0 || !VRShared::IsLive()) { s_fK = 0.0f; s_bTurnWas = false; return; }
+
+	float fWant = 0.0f;
+	if (bPlaying)
+	{
+		const VRSharedState& s = VRShared::State();
+		const float fDead = GetConsoleFloat("VRStickDeadzone", 0.25f);
+		// Hands[0]'s stick moves, Hands[1]'s turns (VRShared::Poll lays them out).
+		const float mx = s.Hands[0].fStickX, my = s.Hands[0].fStickY;
+		const float fMove = (float)sqrt(mx * mx + my * my);
+		if (fMove > fDead) fWant = (fMove - fDead) / (1.0f - fDead);
+		const float fTurn = (float)fabs(s.Hands[1].fStickX);
+		if (GetConsoleFloat("VRSnapTurn", 0.0f) > 0.0f)
+		{
+			const bool bTurn = fTurn > 0.6f;
+			if (bTurn && !s_bTurnWas) s_fSnapLeft = 0.18f;
+			s_bTurnWas = bTurn;
+		}
+		else if (fTurn > fDead)
+		{
+			const float t = (fTurn - fDead) / (1.0f - fDead);
+			if (t > fWant) fWant = t;
+		}
+		if (s_fSnapLeft > 0.0f) { s_fSnapLeft -= fDt; fWant = 1.0f; }
+		if (fWant > 1.0f) fWant = 1.0f;
+	}
+	// In fast, out slowly.
+	const float fTau = (fWant > s_fK) ? 0.06f : 0.45f;
+	const float fA = (fDt > 0.0f) ? (1.0f - (float)exp(-fDt / fTau)) : 0.0f;
+	s_fK += (fWant - s_fK) * fA;
+	if (s_fK < 0.01f) return;
+
+	LTVector vU, vR, vF;
+	g_pLTClient->GetRotationVectors(const_cast<LTRotation*>(&rView), &vU, &vR, &vF);
+	// Light: clear to 40 degrees from the middle of the view, dark (0.8) from 60.
+	// Strong: clear to 26, black from 46. At rest the rings sit past the lenses.
+	const float fIn  = (nMode >= 2) ? 26.0f : 40.0f;
+	const float fOut = (nMode >= 2) ? 46.0f : 60.0f;
+	const float fMax = (nMode >= 2) ? 1.0f : 0.8f;
+	const float k = s_fK;
+	VRPrims_SetVignette(vEye, vF, vR, vU, 75.0f + (fIn - 75.0f) * k, 88.0f + (fOut - 88.0f) * k, fMax * k);
+}
+
 float WallFade(const LTVector& vBodyEye, const LTVector& vEye, HOBJECT hIgnore)
 {
 	if (GetConsoleFloat("VRWallFade", 1.0f) <= 0.0f) return 0.0f;

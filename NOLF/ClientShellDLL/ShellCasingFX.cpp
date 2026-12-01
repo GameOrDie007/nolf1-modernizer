@@ -161,7 +161,7 @@ LTBOOL CShellCasingFX::Update()
 	// P38's stayed (22 September), and the count never dropped.
 	{
 		static uint32 s_nCasingSaid = 0;
-		if ((++s_nCasingSaid % 30) == 1)
+		if (GetConsoleInt("VRDebugCasings", 0) > 0 && (++s_nCasingSaid % 30) == 1)
 		{
 			LTVector vP, vCam(0,0,0); m_pClientDE->GetObjectPos(m_hObject, &vP);
 			HOBJECT hCam = g_pGameClientShell ? g_pGameClientShell->GetCamera() : LTNULL;

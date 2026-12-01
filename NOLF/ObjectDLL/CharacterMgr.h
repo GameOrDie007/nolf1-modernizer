@@ -68,6 +68,10 @@ class CCharacterMgr
 
 		void ResetAIReactions();
 
+		// VR bots (VRBots.cpp): players, then GOOD and BAD AIs. Returns the count.
+
+		int VRListCharacters(CCharacter** apChars, int nMax);
+
 	private : // Private member variables
 
 		CTList<CDeathScene*>	m_badDeathList;			// Death scene list of all BAD aligned AIs

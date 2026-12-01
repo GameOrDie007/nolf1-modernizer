@@ -45,6 +45,13 @@ public:
 
 	void			SetNumericDisplay(LTBOOL bDisplay) { m_bNumDisplay = bDisplay; }
 
+	// VR OPTIONS (house rule: every slider shows its value and has its own
+	// reset). The value is printed beside the right arrow as (pos - nOffset) *
+	// fScale with nDecimals places and a suffix, so a slider stored in tenths or
+	// centred on 10 reads in the player's units; select on the row puts it back
+	// to nDefault.
+	void			SetVRValue(int nOffset, float fScale, int nDecimals, const char* pSuffix, int nDefault);
+
 	// Render the control
 	void			Render ( HSURFACE hDestSurf );
 
@@ -52,7 +59,7 @@ public:
     virtual LTBOOL   OnLButtonUp(int x, int y);
     virtual LTBOOL   OnLeft();
     virtual LTBOOL   OnRight();
-    virtual LTBOOL   OnEnter() {return LTFALSE;}
+    virtual LTBOOL   OnEnter();
 
 	virtual void	OnSelChange();
 
@@ -66,6 +73,10 @@ protected:
 	HSTRING			m_hText;
 	CLTGUIFont*		m_pFont;
     LTBOOL			m_bNumDisplay;
+	bool			m_bVRValue;
+	int				m_nVROffset, m_nVRDecimals, m_nVRDefault;
+	float			m_fVRScale;
+	char			m_szVRSuffix[8];
 	int*			m_pnValue;
 	int				m_nMinSlider;
 	int				m_nMaxSlider;
