@@ -3932,18 +3932,73 @@ LTBOOL CWeaponModel::GetFireInfo(LTVector & vU, LTVector & vR, LTVector & vF,
 				const float fAimOn    = (s_vtAimBarrel.GetFloat() > 0.0f) ? 1.0f : 0.0f;
 				float fTrimYawDeg = 0.0f, fTrimPitchDeg = 0.0f;
 				VRAimTotal(m_nWeaponId, fTrimYawDeg, fTrimPitchDeg);
-				const float fAimYaw   =  s_vrAngleYaw  .Get(m_nWeaponId) * fD2R * fAimOn
-				                      +  fTrimYawDeg * fD2R;
+				// THE LEFTORIUM mirrors the drawn gun, and with it every turn of the
+				// gun about the vertical: the ANGLE, the AIM trim and the alignment.
+				// The shot kept the right hand's signs, so a left-handed player's
+				// shot turned one way while the barrel turned the other.
+				const float fAimMir   = VRShared::SwapHands() ? -1.0f : 1.0f;
+				const float fAimYaw   = (s_vrAngleYaw  .Get(m_nWeaponId) * fD2R * fAimOn
+				                      +  fTrimYawDeg * fD2R) * fAimMir;
 				const float fAimPitch = -s_vrAnglePitch.Get(m_nWeaponId) * fD2R * fAimOn
 				                      -  fTrimPitchDeg * fD2R;
 
+				// THE SHOT IS TURNED EXACTLY AS THE DRAWN BARREL IS. The gun is drawn
+				// as yaw (hand + ANGLE), pitch (hand + ANGLE), then roll (the gun's
+				// ANGLE roll plus the wrist), and its barrel (VRAimRot: the flash,
+				// the scope's axis) takes the AIM trim and the alignment AFTER that
+				// roll, about the gun's own axes. The shot added the trims to the
+				// hand's yaw and pitch and never rolled, so on any gun with a trim
+				// the shot and the barrel parted as soon as the gun was rolled: by
+				// its ANGLE roll all the time (the skydiving SMG's is 70 degrees),
+				// and by the wrist on every other trimmed gun (the P38's alignment
+				// is 11.7 degrees, the crossbow's 21). The red dot is built from
+				// this, so it went with the shot, off the barrel, and no fit could
+				// close the gap: a fit moves the hand, the gun and the shot
+				// together. VRShotRoll 0 is the old line, to compare.
+				static VarTrack s_vtShotRoll;
+				if (!s_vtShotRoll.IsInitted()) s_vtShotRoll.Init(g_pLTClient, "VRShotRoll", LTNULL, 1.0f);
+				const float fBarYaw   =  s_vrAngleYaw  .Get(m_nWeaponId) * fD2R * fAimOn * fAimMir;
+				const float fBarPitch = -s_vrAnglePitch.Get(m_nWeaponId) * fD2R * fAimOn;
+				const float fBarRoll  = (s_vrAngleRoll.Get(m_nWeaponId) * fD2R * fAimMir
+				                      + ((g_vtVRHandRoll.GetFloat() > 0.0f) ? (h.fRollDeg - s.fHeadRollDeg) * fD2R : 0.0f)) * fAimOn;
+				const float fTrimY    =  fTrimYawDeg   * fD2R * fAimMir;
+				const float fTrimP    = -fTrimPitchDeg * fD2R;
+
+				LTRotation rOld;
+				rOld.Init();
+				g_pLTClient->EulerRotateY(&rOld, fYaw + fAimYaw);
+				g_pLTClient->EulerRotateX(&rOld, fPitch + fAimPitch);
+
 				LTRotation rHand;
 				rHand.Init();
-				g_pLTClient->EulerRotateY(&rHand, fYaw + fAimYaw);
-				g_pLTClient->EulerRotateX(&rHand, fPitch + fAimPitch);
+				g_pLTClient->EulerRotateY(&rHand, fYaw + fBarYaw);
+				g_pLTClient->EulerRotateX(&rHand, fPitch + fBarPitch);
+				if (fBarRoll != 0.0f) g_pLTClient->EulerRotateZ(&rHand, fBarRoll);
+				if (fTrimY != 0.0f) g_pLTClient->EulerRotateY(&rHand, fTrimY);
+				if (fTrimP != 0.0f) g_pLTClient->EulerRotateX(&rHand, fTrimP);
 
 				LTVector vHU, vHR, vHF;
-				g_pLTClient->GetRotationVectors(&rHand, &vHU, &vHR, &vHF);
+				{
+					LTVector vOU, vOR, vOF;
+					g_pLTClient->GetRotationVectors(&rOld, &vOU, &vOR, &vOF);
+					g_pLTClient->GetRotationVectors(&rHand, &vHU, &vHR, &vHF);
+					// How far the old line was off the barrel, once a weapon and
+					// whenever it changes by a degree, at most twice a second.
+					float fDot = vOF.Dot(vHF);
+					fDot = fDot > 1.0f ? 1.0f : (fDot < -1.0f ? -1.0f : fDot);
+					const float fGapDeg = acosf(fDot) * 57.29578f;
+					static int s_nGapFor = -1; static float s_fGapSaid = -99.0f; static double s_fGapAt = -1.0;
+					const double fNowG = g_pLTClient->GetTime();
+					if ((s_nGapFor != m_nWeaponId || fabsf(fGapDeg - s_fGapSaid) > 1.0f) && (fNowG - s_fGapAt) > 0.5)
+					{
+						s_nGapFor = m_nWeaponId; s_fGapSaid = fGapDeg; s_fGapAt = fNowG;
+						VRLog::Msg("VRShot: weapon %d, the shot follows the drawn barrel (roll %+.1f deg = gun %+.1f, wrist %+.1f%s);"
+								   " the old line (no roll) was %.1f deg off it",
+								   m_nWeaponId, fBarRoll * 57.29578f, s_vrAngleRoll.Get(m_nWeaponId) * fAimMir,
+								   h.fRollDeg - s.fHeadRollDeg, fAimMir < 0.0f ? ", left-handed" : "", fGapDeg);
+					}
+					if (s_vtShotRoll.GetFloat() <= 0.0f) { vHU = vOU; vHR = vOR; vHF = vOF; }
+				}
 
 				const LTVector vCU = vU, vCR = vR, vCF = vF;
 				vF = vCR * vHF.x + vCU * vHF.y + vCF * vHF.z;

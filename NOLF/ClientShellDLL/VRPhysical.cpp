@@ -2203,6 +2203,10 @@ void Update(CGameClientShell* pShell, bool bRiding)
 	// clip out - the reload button's eject, by hand. Not within a second of a
 	// clip going in (the hand leaving the well is fast too), and not while the
 	// off hand holds anything. VRSlapMag 0 turns it off; VRSlapSpeed m/s.
+	// OFF BY DEFAULT: it only ever fired on a clip with rounds in it (an empty
+	// gun already shows no magazine), so an off hand brought up to steady the
+	// gun emptied it without a press, and the next trigger pull clicked dry.
+	// The house rule knocks out only an empty magazine. VRSlapMag 1 brings it back.
 	{
 		static int s_nClipWas = -1;
 		static double s_tClipIn = 0.0, s_tSlapped = 0.0;
@@ -2213,7 +2217,7 @@ void Update(CGameClientShell* pShell, bool bRiding)
 		const VRHandState& g = s.Hands[1];
 		const bool bOffOpen = o.nActive && !(o.nButtons & VRBTN_GRIP) && o.fGrip < 0.5f && !s_bClipInHand && !s_h[0].bTaken;
 		if (bAlive && nClip > 0 && bOffOpen && g.nActive && ManualReloadFor(pWM)
-			&& GetConsoleFloat("VRSlapMag", 1.0f) > 0.0f
+			&& GetConsoleFloat("VRSlapMag", 0.0f) > 0.0f
 			&& s_tNow - s_tClipIn > 1.0 && s_tNow - s_tSlapped > 0.8
 			&& s_h[0].fSpeed >= GetConsoleFloat("VRSlapSpeed", 1.2f) && s_h[0].nCount >= 2)
 		{

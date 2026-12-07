@@ -11,6 +11,7 @@
 #include "CharacterFX.h"
 #include "ModelButeMgr.h"
 #include "VRWeaponVar.h"
+#include "VRPhysical.h"
 
 extern CGameClientShell* g_pGameClientShell;
 #include "gdh_hand.h"
@@ -118,13 +119,18 @@ namespace
 	//   hold <slug> <hold pose> <pulled: + for "<hold pose> Pull", - none> m0 .. m15
 	// m: our RIGHT hand's model space -> the controller's aim frame with its origin on the palm
 	// (OpenXR axes, metres, column-major). The left hand takes its mirror image.
+	//   support <slug> <off hand pose> m0 .. m15
+	// m: our LEFT hand's model space -> the GUN hand's aim frame from its palm, where the off hand
+	// goes while two hands hold that gun (VRPhysical::TwoHanded). Mirrored for a left-handed player.
 	struct Grip { char slug[48]; char hold[64]; char pull[64]; float m[16]; int nHold[2], nPull[2]; };
 	std::vector<Grip> g_Grips;
+	std::vector<Grip> g_Supports;		// .hold is the off hand's pose, .nPull -1
 	VarTrack g_vtHolds;			// VRHandsHolds		1 (default) the editor's holds, 0 the palm placement for everything
 
 	void LoadGrips()
 	{
 		g_Grips.clear();
+		g_Supports.clear();
 		FILE* f = fopen("gdh\\nolf_grips.txt", "rt");
 		if (!f) { VRLog::Msg("VRHands: no gdh\\nolf_grips.txt - every hand at the palm"); return; }
 		char ln[1024];
@@ -135,6 +141,21 @@ namespace
 			memset(&g, 0, sizeof(g));
 			char kw[16] = "";
 			float* m = g.m;
+			if (!_strnicmp(ln, "support ", 8))
+			{
+				const int ns = sscanf(ln, "%15s %47s %63s %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f", kw, g.slug, g.hold,
+									  &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11],
+									  &m[12], &m[13], &m[14], &m[15]);
+				if (ns != 19) { ++nBad; continue; }
+				for (int s = 0; s < 2; ++s) { g.nHold[s] = g_Hand[s].FindPose(g.hold); g.nPull[s] = -1; }
+				if (g.nHold[0] < 0 || g.nHold[1] < 0)
+				{
+					VRLog::Msg("VRHands: off hand on %s - its pose %s is not in the hands, left out", g.slug, g.hold);
+					continue;
+				}
+				g_Supports.push_back(g);
+				continue;
+			}
 			const int n = sscanf(ln, "%15s %47s %63s %63s %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f", kw, g.slug, g.hold, g.pull,
 								 &m[0], &m[1], &m[2], &m[3], &m[4], &m[5], &m[6], &m[7], &m[8], &m[9], &m[10], &m[11],
 								 &m[12], &m[13], &m[14], &m[15]);
@@ -158,8 +179,22 @@ namespace
 			g_Grips.push_back(g);
 		}
 		fclose(f);
-		VRLog::Msg("VRHands: %u holds from the Hold Editor (gdh\\nolf_grips.txt)%s", (unsigned)g_Grips.size(),
-				   nBad ? " - some lines could not be read" : "");
+		VRLog::Msg("VRHands: %u holds and %u off hands from the Hold Editor (gdh\\nolf_grips.txt)%s", (unsigned)g_Grips.size(),
+				   (unsigned)g_Supports.size(), nBad ? " - some lines could not be read" : "");
+	}
+
+	// The off hand's hold on the gun out now, while two hands hold it; else none.
+	const Grip* SupportNow()
+	{
+		if (!g_vtHolds.IsInitted() || g_vtHolds.GetFloat() <= 0.0f || g_Supports.empty()) return LTNULL;
+		if (GetConsoleFloat((char*)"VRHoldCapture", 0.0f) > 0.0f) return LTNULL;
+		if (!VRPhysical::TwoHanded() || !g_pGameClientShell || !g_pGameClientShell->GetWeaponModel()) return LTNULL;
+		char sz[64] = "";
+		VRWeaponSlugForId(g_pGameClientShell->GetWeaponModel()->GetWeaponId(), sz, sizeof(sz));
+		if (!sz[0]) return LTNULL;
+		for (size_t i = 0; i < g_Supports.size(); ++i)
+			if (!_stricmp(g_Supports[i].slug, sz)) return &g_Supports[i];
+		return LTNULL;
 	}
 
 	const Grip* FindGrip(const char* pszSlug)
@@ -452,6 +487,9 @@ namespace
 	// ...and the off hand round the torch, the same way (VRTorchHoldTurn).
 	float g_fTorchHold = 0.0f;
 
+	void FillPlace(const LTVector& P, const LTVector& vR, const LTVector& vU, const LTVector& vF, float fUnits,
+				   const gdh::Mat4& M, float fSize, Place& p);
+
 	bool PlaceAtController(int h, int side, const LTVector& vEye, const LTVector& vCamR,
 						   const LTVector& vCamU, const LTVector& vCamF, float fUnits, Place& p, const Grip* pHold)
 	{
@@ -542,6 +580,33 @@ namespace
 			an.P = P; an.vR = vR; an.vU = vU; an.vF = vF; an.fUnits = fUnits; an.M = M; an.ok = true;
 			for (int k = 0; k < 3; ++k) an.palm[k] = palm[k];
 		}
+		FillPlace(P, vR, vU, vF, fUnits, M, fSize, p);
+		return true;
+	}
+
+	// THE OFF HAND ON THE GUN, FROM THE HOLD EDITOR: the support hold's matrix is in the gun
+	// hand's aim frame from its palm, so the off hand goes exactly where the editor showed it
+	// on the gun, as placed this frame (two hands aim the gun hand's frame along the gun).
+	bool PlaceOnGunFront(int side, const Grip& sup, Place& p)
+	{
+		const AimNow& g = g_Aim[1];
+		if (!g.ok) return false;
+		gdh::Mat4 M;
+		for (int k = 0; k < 16; ++k)
+		{
+			// authored for the LEFT hand on a right-hand gun: a right off hand takes the mirror
+			const int r = k % 4, c4 = k / 4;
+			const float s = ((r == 0) != (c4 == 0)) && side == 1 ? -1.0f : 1.0f;
+			M.m[k] = sup.m[k] * s;
+		}
+		for (int k = 0; k < 3; ++k) M.m[12 + k] += g.palm[k];
+		FillPlace(g.P, g.vR, g.vU, g.vF, g.fUnits, M, 1.0f, p);
+		return true;
+	}
+
+	void FillPlace(const LTVector& P, const LTVector& vR, const LTVector& vU, const LTVector& vF, float fUnits,
+				   const gdh::Mat4& M, float fSize, Place& p)
+	{
 		// LithTech axes of the aim frame are (+x right, +y up, +z forward) = D * OpenXR, D = diag(1,1,-1):
 		// world = P + units * [vR vU vF] * D * (M * size * v)
 		const LTVector col[3] = { vR, vU, vF };
@@ -567,7 +632,6 @@ namespace
 		for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) p.R[r][c] *= fSize;
 		p.s = fUnits;
 		p.ok = true;
-		return true;
 	}
 
 	// Fingers from the controller. A controller without touch sensors: the finger is on the
@@ -799,8 +863,12 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 	g_fLastTime = now;
 
 	const bool bSwap = VRShared::SwapHands();
-	for (int h = 0; h < 2; ++h)			// 0 the off hand, 1 the gun hand, as the snapshot has them
+	// THE GUN HAND FIRST: an off hand on a long gun's front is put on that gun, as
+	// placed this frame.
+	g_Aim[0].ok = g_Aim[1].ok = false;
+	for (int k = 0; k < 2; ++k)			// 0 the off hand, 1 the gun hand, as the snapshot has them
 	{
+		const int h = 1 - k;
 		const int side = bSwap ? 1 - h : h;	// the physical hand, which model to draw
 		Place p{};
 		// the fingers first (the fit reads the posed palm), then where the hand goes
@@ -823,12 +891,16 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 			if (g_fTorchHold > 1.0f) g_fTorchHold = 1.0f;
 		}
 		const Grip* pHold = HoldNow(h, bGunOut);
+		// two hands on a long gun: the off hand takes the editor's hold on that gun's front
+		const Grip* pSup = (h == 0 && g_Aim[1].ok) ? SupportNow() : LTNULL;
+		if (pSup) pHold = pSup;
 		{
 			static const Grip* s_pSaid[2] = { LTNULL, LTNULL };
 			if (pHold != s_pSaid[h])
 			{
 				s_pSaid[h] = pHold;
-				VRLog::Msg("VRHands: %s hand %s", h ? "gun" : "off", pHold ? pHold->slug : "at the palm (no hold)");
+				VRLog::Msg("VRHands: %s hand %s%s", h ? "gun" : "off", pHold ? pHold->slug : "at the palm (no hold)",
+						   pSup ? " (on its front, the Hold Editor's off hand)" : "");
 			}
 		}
 		Fingers(h, side, dt, bGunOut, pHold);
@@ -838,7 +910,40 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 		// the knuckles) and posed for the flat screen, so this is kept for comparison only.
 		bool bOnGun = bGunOut && g_vtOnGun.GetFloat() > 0.0f
 			&& PlaceOnGun(f, nViewInst, hViewWeapon, side, (double)fGunUnits * fSize, p);
-		if (!bOnGun && !PlaceAtController(h, side, vEye, vCamR, vCamU, vCamF, fGunUnits, p, pHold)) continue;
+		if (!bOnGun && !PlaceAtController(h, side, vEye, vCamR, vCamU, vCamF, fGunUnits, p, pSup ? LTNULL : pHold)) continue;
+		if (pSup && !bOnGun && PlaceOnGunFront(side, *pSup, p))
+			bOnGun = true;		// placed; the snap below is for a gun with no editor hold
+		// THE OFF HAND ON THE GUN'S FRONT. Two hands on a long gun aim it from the gun hand
+		// toward the off hand, but the off hand was still drawn at its own controller, and
+		// the gun is drawn from the gun hand's palm: the two lines were the palm offset apart,
+		// and the hand hung off to the side of the gun. Its palm now goes onto the gun's line
+		// (through the gun hand's palm, along the aim), as far along it as the player holds
+		// it, VRTwoHandUp cm above the pistol grip's palm. Its own turn is kept.
+		if (h == 0 && !bOnGun && VRPhysical::TwoHanded() && g_Aim[0].ok && g_Aim[1].ok
+			&& GetConsoleFloat((char*)"VRTwoHandOnGun", 1.0f) > 0.0f)
+		{
+			const AimNow& g = g_Aim[1];
+			const AimNow& o = g_Aim[0];
+			const LTVector gp = g.P + (g.vR * g.palm[0] + g.vU * g.palm[1] - g.vF * g.palm[2]) * g.fUnits;
+			const LTVector op = o.P + (o.vR * o.palm[0] + o.vU * o.palm[1] - o.vF * o.palm[2]) * o.fUnits;
+			LTVector ax = g.vF;
+			if (ax.Mag() > 1.0e-4f)
+			{
+				ax.Norm();
+				const float fAlong = (op - gp).Dot(ax);
+				const LTVector tgt = gp + ax * fAlong + g.vU * (0.01f * GetConsoleFloat((char*)"VRTwoHandUp", 3.0f) * g.fUnits);
+				const LTVector dv = tgt - op;
+				const float fMoveM = g.fUnits > 0.0f ? dv.Mag() / g.fUnits : 0.0f;
+				if (fAlong > 0.0f && fMoveM < 0.30f)
+				{
+					p.t[0] += dv.x; p.t[1] += dv.y; p.t[2] += dv.z;
+					static int s_nSaidFront = 0;
+					if ((s_nSaidFront++ % 600) == 0)
+						VRLog::Msg("VRHands: the off hand is on the long gun's front, %.2f m along it, moved %.1f cm from its controller",
+							fAlong / g.fUnits, fMoveM * 100.0f);
+				}
+			}
+		}
 		// THE CAPTURE, once the item has been in the hand a moment (the hand fully round it)
 		if (g_nCapState == 1 && g_nCapRole == h && !bSwap)
 		{

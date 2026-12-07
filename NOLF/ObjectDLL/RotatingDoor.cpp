@@ -641,6 +641,21 @@ LTBOOL RotatingDoor::TestObjectCollision(HOBJECT hTest, LTVector vTestPos,
 
 	if (Door::TestObjectCollision(hTest, vTestPos, rTestRot, &hCollisionObj))
 	{
+		// VR: A DOOR NEVER SWINGS INTO THE PLAYER. The check below let the door
+		// pass through the one who opened it whenever the door's CENTRE moved
+		// away from them - but standing close beside a door, as a body that walks
+		// with the head does when a hand pushes it open, the part near the hinge
+		// still sweeps through the body. The engine then had a player inside a
+		// moving world model, and the game stopped for good in its collision
+		// code, twice in a row in one player's logs, each time on the frame a
+		// hand opened a door. The door now waits, as it does for anyone else in
+		// its way, and carries on once the body is clear. The test is the
+		// door's own: a player inside the door at its next position.
+		if (hCollisionObj && IsPlayer(hCollisionObj))
+		{
+            return LTTRUE;
+		}
+
 		// If the test object is the activate object, allow the door to
 		// collide if it is moving away from the activate object...
 
