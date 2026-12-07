@@ -1367,13 +1367,31 @@ void CGameClientShell::InitSound()
 		// spoken dialog and no mouth movement. Five of the twelve open on this
 		// machine's Windows 11 and none of the HRTF or hardware ones do.
 		// bVerify asks the engine to open each one before listing it.
+		//
+		// ONLY WHEN SOMETHING WILL USE IT. Verifying opens every provider the
+		// machine has, and on some machines one of those opens never returns:
+		// a player's Windows 10 PC with a Quest 3 on Virtual Desktop (and the
+		// Meta audio devices beside it) stopped right here on every launch,
+		// before a single frame - a black headset and no sound. Retail only
+		// verifies on the Options > Sound page. With no provider asked for
+		// (the default) the list was only ever logged, so it is not built.
 		Sound3DProvider* pVRList = LTNULL;
-		g_pLTClient->GetSound3DProviderLists(pVRList, LTTRUE);
 		int nVRProv = 0;
-		for (Sound3DProvider* q = pVRList; q; q = q->m_pNextProvider, ++nVRProv)
-			VRLog::Msg("VRSound: 3D provider available (verified) - id %u '%s' caps 0x%x",
-					   (unsigned)q->m_dwProviderID, q->m_szProvider, (unsigned)q->m_dwCaps);
-		if (!nVRProv) VRLog::Msg("VRSound: this machine offers NO 3D sound provider");
+		{
+			HCONSOLEVAR hPre = g_pLTClient->GetConsoleVar("VRSoundProvider");
+			const char* pPre = hPre ? g_pLTClient->GetVarValueString(hPre) : LTNULL;
+			const bool bPreAuto = (pPre && (stricmp(pPre, "auto") == 0 || stricmp(pPre, "1") == 0));
+			if (bPreAuto)
+			{
+				g_pLTClient->GetSound3DProviderLists(pVRList, LTTRUE);
+				for (Sound3DProvider* q = pVRList; q; q = q->m_pNextProvider, ++nVRProv)
+					VRLog::Msg("VRSound: 3D provider available (verified) - id %u '%s' caps 0x%x",
+							   (unsigned)q->m_dwProviderID, q->m_szProvider, (unsigned)q->m_dwCaps);
+				if (!nVRProv) VRLog::Msg("VRSound: this machine offers NO 3D sound provider");
+			}
+			else
+				VRLog::Msg("VRSound: the 3D provider list is not verified at start (only +VRSoundProvider auto needs it)");
+		}
 		VRLog::Msg("VRSound: the game asked for provider id %u%s",
 				   (unsigned)dwProviderID,
 				   (dwProviderID == SOUND3DPROVIDERID_NONE)
@@ -1456,7 +1474,7 @@ void CGameClientShell::InitSound()
 				SAFE_STRCPY(sz3dSoundProviderName, s_szVRProven);
 			}
 		}
-		g_pLTClient->ReleaseSound3DProviderList(pVRList);
+		if (pVRList) g_pLTClient->ReleaseSound3DProviderList(pVRList);
 	}
 
 	if ( dwProviderID != SOUND3DPROVIDERID_NONE )
