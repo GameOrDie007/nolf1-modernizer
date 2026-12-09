@@ -33,7 +33,7 @@
 // The scope's picture for the observer view (block v23, nScopeTexSerial).
 #define VRSHARED_SCOPETEX_NAME	L"Local\\NOLFVR_ScopeTex"
 #define VRSHARED_MAGIC		0x56464C4E		// 'NLFV'
-#define VRSHARED_VERSION	23		// 23: the refresh-rate row  22: the menu pointer  21: the headset refresh rate  20: Game Or Die Hands (grip pose, touch)  19: host process id  18: recenter  17: haptics  16: the frame marker in memory  15: pause overlay  7: optical centres  8: exact pose  9: fov calibration  10: head-as-mouse  11: body yaw  12: per-eye frustum  13: shared eye texture  14: thumbstick axes
+#define VRSHARED_VERSION	24		// 24: the headset's adapter for the renderer  23: the refresh-rate row  22: the menu pointer  21: the headset refresh rate  20: Game Or Die Hands (grip pose, touch)  19: host process id  18: recenter  17: haptics  16: the frame marker in memory  15: pause overlay  7: optical centres  8: exact pose  9: fov calibration  10: head-as-mouse  11: body yaw  12: per-eye frustum  13: shared eye texture  14: thumbstick axes
 
 // Bits packed into VRHandState::nButtons. These belong to the contract, not
 // to either process: the host sets them and the client reads them. They lived
@@ -967,6 +967,16 @@ struct VRSharedState
 	// scope's picture into VRSHARED_SCOPETEX_NAME and bumps this; the host's
 	// observer view shows it while it keeps moving.
 	uint32_t	nScopeTexSerial;
+
+	// THE HEADSET'S ADAPTER (v24). The GPU the OpenXR runtime requires, written
+	// by the host as soon as it knows it, before the game's renderer makes its
+	// device. On a laptop with two GPUs the game was left on the integrated one
+	// while the runtime needed the discrete one; the shared eye texture cannot
+	// cross adapters, so the headset showed black. The renderer opens its device
+	// on this adapter when nHostLuidValid is 1; 2 means the host names none.
+	int32_t		nHostLuidLo;
+	int32_t		nHostLuidHi;
+	uint32_t	nHostLuidValid;
 };
 
 #define VRTOUCH_TRIGGER	(1u << 0)
@@ -979,7 +989,7 @@ struct VRSharedState
 // processes would silently read each other's fields at the wrong offsets.
 #ifdef __cplusplus
 static_assert(sizeof(VRHandState) == 48, "VRHandState layout changed");
-static_assert(sizeof(VRSharedState) == 528, "VRSharedState layout changed");
+static_assert(sizeof(VRSharedState) == 540, "VRSharedState layout changed");	// v24: +12, the headset's adapter
 #endif
 
 
