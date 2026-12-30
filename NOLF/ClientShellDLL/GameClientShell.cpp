@@ -15,6 +15,8 @@
 #include "GameClientShell.h"
 #include "VRLog.h"
 #include "VRBook.h"
+#include "GameOrDieOptions.h"
+#include "FolderGameOrDie.h"
 #include "VRFeatures.h"
 #include "VRMatch.h"
 #include "VRTable.h"
@@ -22,6 +24,7 @@
 #include "VRTimeWarp.h"
 #include "VRShared.h"
 #include "VRKeyboard.h"
+#include "VRDeck.h"
 #include "VRServices.h"
 #include "VRHands.h"
 #include "VRPrims.h"
@@ -10700,6 +10703,8 @@ void CGameClientShell::Update()
 	VRLog::BeginFrame();
 	// Autosaves, the feedback sender, the update check, the Discord status.
 	VRServices::Tick();
+	// The Stream Deck keys (VRDeck.cpp): menus included.
+	VRDeck::Tick();
 
 	// Timed clean quit, for unattended shutdown tests. g_pLTClient->Shutdown()
 	// is the same call the Quit menu item makes, so this exercises the real
@@ -10748,11 +10753,16 @@ void CGameClientShell::Update()
 		// 2: A TOUR, every VR Options page and then Display, six seconds
 		// each, each one logged as it opens so tools\options-tour.ps1 can
 		// photograph it. One launch checks every row of every page fits.
+		// 3: THE SAME FOR GAME OR DIE OPTIONS (30 Dec 2026): the main menu with
+		// its row, every page of Game Or Die Options with its picture saved to
+		// the run's log folder (gdo-pageN.tga), the check that moves every row
+		// one step and back, then every VR Fine-Tuning page and Options.
 		static int    s_nTour = -1;
+		static int    s_nTourMode = 2;
 		static double s_fTourNext = 0.0;
 		if (s_vtOpenVR.GetFloat() > 0.0f && m_InterfaceMgr.GetGameState() == GS_FOLDER && s_nTour < 0)
 		{
-			if (s_vtOpenVR.GetFloat() >= 2.0f) { s_nTour = 0; s_fTourNext = 0.0; }
+			if (s_vtOpenVR.GetFloat() >= 2.0f) { s_nTour = 0; s_fTourNext = 0.0; s_nTourMode = (s_vtOpenVR.GetFloat() >= 3.0f) ? 3 : 2; }
 			else
 			{
 				m_InterfaceMgr.SwitchToFolder(FOLDER_ID_VR);
@@ -10760,10 +10770,54 @@ void CGameClientShell::Update()
 			}
 			s_vtOpenVR.SetFloat(0.0f);
 		}
-		if (s_nTour >= 0 && VRLog::NowMs() >= s_fTourNext)
+		if (s_nTour >= 0 && s_nTourMode == 3 && VRLog::NowMs() >= s_fTourNext)
+		{
+			static const eFolderID kAfter[] = { FOLDER_ID_VR, FOLDER_ID_VR_BODY, FOLDER_ID_VR_PHYSICAL, FOLDER_ID_VR_WORLD,
+				FOLDER_ID_VR_HANDS, FOLDER_ID_VR_MOVE, FOLDER_ID_VR_SCREEN, FOLDER_ID_VR_ONLINE, FOLDER_ID_VR_CONTROLS, FOLDER_ID_OPTIONS, FOLDER_ID_ESCAPE };
+			const int nAfter = sizeof(kAfter) / sizeof(kAfter[0]);
+			const int nPages = GameOrDieOptions::DeskPageCount();
+			const int nTour = 1 + nPages + nAfter;
+			// A page's picture is saved as the next step begins: it has had
+			// its frames by then.
+			if (s_nTour >= 2 && s_nTour <= 1 + nPages)
+			{
+				char szPath[MAX_PATH];
+				_snprintf(szPath, sizeof(szPath), "%s\\gdo-page%d.tga", VRLog::Dir(), s_nTour - 1);
+				szPath[sizeof(szPath) - 1] = 0;
+				VRLog::Msg("VRDebugOpenVRPage: Game Or Die Options picture %s %s", szPath, CFolderGameOrDie::SavePicture(szPath) ? "saved" : "NOT SAVED");
+			}
+			if (s_nTour == 1 + nPages) GameOrDieOptions::DeskCheck();
+			if (s_nTour < nTour)
+			{
+				int nFolder = (int)m_InterfaceMgr.GetMainFolder();
+				const char* pName = "";
+				if (s_nTour >= 1 && s_nTour <= nPages)
+				{
+					nFolder = FOLDER_ID_GAMEORDIE;
+					if (m_InterfaceMgr.GetFolderMgr()->GetCurrentFolderID() != FOLDER_ID_GAMEORDIE)
+						m_InterfaceMgr.SwitchToFolder(FOLDER_ID_GAMEORDIE);
+					GameOrDieOptions::DeskPage(s_nTour - 1);
+					pName = GameOrDieOptions::PageNow();
+				}
+				else
+				{
+					if (s_nTour > nPages) nFolder = (int)kAfter[s_nTour - 1 - nPages];
+					m_InterfaceMgr.SwitchToFolder((eFolderID)nFolder);
+				}
+				VRLog::Msg("VRDebugOpenVRPage: tour page %d of %d (folder %d) %s", s_nTour + 1, nTour, nFolder, pName);
+				++s_nTour;
+				s_fTourNext = VRLog::NowMs() + 5000.0;
+			}
+			else
+			{
+				VRLog::Msg("VRDebugOpenVRPage: tour done");
+				s_nTour = -2;
+			}
+		}
+		if (s_nTour >= 0 && s_nTourMode == 2 && VRLog::NowMs() >= s_fTourNext)
 		{
 			static const eFolderID kTour[] = { FOLDER_ID_VR, FOLDER_ID_VR_MOVE, FOLDER_ID_VR_BODY,
-				FOLDER_ID_VR_HANDS, FOLDER_ID_VR_PHYSICAL, FOLDER_ID_VR_WORLD, FOLDER_ID_VR_GRAPHICS, FOLDER_ID_VR_SCREEN, FOLDER_ID_VR_SAVES, FOLDER_ID_VR_CONTROLS, FOLDER_ID_OPTIONS, FOLDER_ID_GAME, FOLDER_ID_DISPLAY,
+				FOLDER_ID_VR_HANDS, FOLDER_ID_VR_PHYSICAL, FOLDER_ID_VR_WORLD, FOLDER_ID_VR_SCREEN, FOLDER_ID_VR_ONLINE, FOLDER_ID_VR_CONTROLS, FOLDER_ID_OPTIONS, FOLDER_ID_GAME, FOLDER_ID_DISPLAY,
 				FOLDER_ID_ESCAPE };
 			const int nTour = sizeof(kTour) / sizeof(kTour[0]);
 			if (s_nTour < nTour)

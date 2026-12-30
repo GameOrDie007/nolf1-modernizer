@@ -34,6 +34,7 @@
 #include "ProjectileFX.h"
 
 #include <math.h>
+#include <vector>
 
 extern CGameClientShell* g_pGameClientShell;
 
@@ -68,6 +69,20 @@ namespace
 		{ "ammo pouch",   -0.32f, -0.62f,  0.10f, 0.20f, 0, CAT_NONE,    true  },
 	};
 	const char* const kCatName[CAT_COUNT] = { "sidearm", "long gun", "gadget", "throwable" };
+
+	// THE SHOULDER RIG (his ask 30 Dec 2026, modeled on his own detective rig):
+	// the pistol level under the OFF-side arm, its grip ahead, the gun hand
+	// reaching across; the magazines under the GUN-side arm, the off hand
+	// reaching across. The long gun stays over the gun shoulder. The numbers are
+	// the Features layer's (core/gof_holster.c k_mid_rig), where the leather was
+	// modeled; the height control does not move them. Grabbed in a box, not a
+	// sphere: under the arm a reach lands anywhere from the ribs to the armpit.
+	const SlotDef kRigSlots[2] = {
+		{ "shoulder rig holster", -0.185f, -0.365f, 0.055f, 0.20f, 1, CAT_SIDEARM, false },
+		{ "shoulder rig pouch",    0.190f, -0.305f, 0.050f, 0.20f, 0, CAT_NONE,    false },
+	};
+	// The box, from the neck: out to the slot's own side, down, ahead (behind < 0).
+	const float kRigOut[2] = { 0.07f, 0.45f }, kRigDown[2] = { 0.12f, 0.56f }, kRigAhead[2] = { -0.14f, 0.30f };
 
 	// --- one hand's track --------------------------------------------------
 	struct Sample { double t; float p[3]; };
@@ -128,6 +143,15 @@ namespace
 
 	// --- switches, read once a frame --------------------------------------
 	bool s_bHolsters = false, s_bManual = false, s_bMelee = false, s_bWrist = false;
+	bool s_bRig = false;		// VRHolsterLayout 1 with holsters on: the shoulder rig
+	// A slot as worn now: the hip and the pouch move to the rig with it on.
+	const SlotDef& Slot(int n)
+	{
+		if (s_bRig && n == SLOT_HIP)   return kRigSlots[0];
+		if (s_bRig && n == SLOT_POUCH) return kRigSlots[1];
+		return kSlots[n];
+	}
+	bool RigSlot(int n) { return s_bRig && (n == SLOT_HIP || n == SLOT_POUCH); }
 	bool s_bGlasses = false;	// VRGlassesToFace
 	bool s_bThrow = false;		// VRThrowByHand
 	bool s_bTwoHand = false;	// VRTwoHanded
@@ -235,7 +259,7 @@ namespace
 	// A slot's centre in TRACKING space.
 	void SlotPoint(int nSlot, float* out)
 	{
-		const SlotDef& d = kSlots[nSlot];
+		const SlotDef& d = Slot(nSlot);
 		const float b = s_fBodyYawDeg * kD2R;
 		// Body axes in TRACKING: forward (-sin b, 0, -cos b), right (cos b, 0, -sin b).
 		const float fx = -(float)sin(b), fz = -(float)cos(b);
@@ -359,6 +383,7 @@ namespace
 	void ReadSwitches()
 	{
 		s_bHolsters = GetConsoleFloat("VRHolsters", 0.0f) > 0.0f;
+		s_bRig      = s_bHolsters && GetConsoleFloat("VRHolsterLayout", 0.0f) > 0.5f;
 		s_bManual   = GetConsoleFloat("VRManualReload", 0.0f) > 0.0f;
 		s_bMelee    = GetConsoleFloat("VRSwingMelee", 0.0f) > 0.0f;
 		s_bWrist    = GetConsoleFloat("VRWristHud", 1.0f) > 0.0f;
@@ -370,16 +395,17 @@ namespace
 		s_nWeight   = (int)(GetConsoleFloat("VRGunWeight", 0.0f) + 0.5f);
 		s_bPassGun  = GetConsoleFloat("VRPassGun", 1.0f) > 0.0f;
 		s_nHints    = (int)(GetConsoleFloat("VRReloadHints", 1.0f) + 0.5f);
-		const int n = (s_bHolsters ? 1 : 0) | (s_bManual ? 2 : 0) | (s_bMelee ? 4 : 0) | (s_bWrist ? 8 : 0)
+		const int n = (s_bHolsters ? 1 : 0) | (s_bRig ? 512 : 0) | (s_bManual ? 2 : 0) | (s_bMelee ? 4 : 0) | (s_bWrist ? 8 : 0)
 					| (s_bGlasses ? 16 : 0) | (s_bThrow ? 32 : 0) | (s_bTwoHand ? 64 : 0)
 					| (s_bRack ? 128 : 0) | (s_bGunAmmo ? 256 : 0);
 		if (n != s_nSaidSwitches)
 		{
 			s_nSaidSwitches = n;
-			VRLog::Msg("VRPhysical: holsters %s, manual reload %s, swing to hit %s, wrist display %s,"
+			VRLog::Msg("VRPhysical: holsters %s%s, manual reload %s, swing to hit %s, wrist display %s,"
 				" glasses to the eyes %s, throw by hand %s, two hands on long guns %s, rack the slide %s,"
 				" ammo on the gun %s (holster height %+.0f cm, swing speed %.1f m/s)",
-				s_bHolsters ? "ON" : "off", s_bManual ? "ON" : "off", s_bMelee ? "ON" : "off",
+				s_bHolsters ? "ON" : "off", s_bRig ? " (SHOULDER RIG)" : (s_bHolsters ? " (hip)" : ""),
+				s_bManual ? "ON" : "off", s_bMelee ? "ON" : "off",
 				s_bWrist ? "ON" : "off", s_bGlasses ? "ON" : "off", s_bThrow ? "ON" : "off",
 				s_bTwoHand ? "ON" : "off", s_bRack ? "ON" : "off", s_bGunAmmo ? "ON" : "off",
 				GetConsoleFloat("VRHolsterHeight", 0.0f),
@@ -482,11 +508,28 @@ namespace
 			SlotPoint(SLOT_HIP, hip);
 			SlotPoint(SLOT_POUCH, pouch);
 			VRLog::Msg("VRHolster: body faces %.0f deg (head %.0f), neck (%+.2f %+.2f %+.2f);"
-				" %s hip (%+.2f %+.2f %+.2f), ammo pouch (%+.2f %+.2f %+.2f)",
+				" %s %s (%+.2f %+.2f %+.2f), ammo pouch (%+.2f %+.2f %+.2f)",
 				s_fBodyYawDeg, s.fHeadYawDeg, s_vNeck[0], s_vNeck[1], s_vNeck[2],
-				VRShared::SwapHands() ? "LEFT (Leftorium)" : "right",
+				VRShared::SwapHands() ? "LEFT (Leftorium)" : "right", s_bRig ? "shoulder rig holster" : "hip",
 				hip[0], hip[1], hip[2], pouch[0], pouch[1], pouch[2]);
 		}
+	}
+
+	// A rig slot's box: the hand measured from the neck in the body's frame,
+	// out to the slot's own side, down, and ahead.
+	bool InRigBox(int nSlot, const float* p)
+	{
+		const SlotDef& d = Slot(nSlot);
+		const float b = s_fBodyYawDeg * kD2R;
+		const float fx = -(float)sin(b), fz = -(float)cos(b);
+		const float rx =  (float)cos(b), rz = -(float)sin(b);
+		const float rel[3] = { p[0] - s_vNeck[0], p[1] - s_vNeck[1], p[2] - s_vNeck[2] };
+		const float fSide = (d.x * GunSide() >= 0.0f) ? 1.0f : -1.0f;
+		const float out   = (rel[0] * rx + rel[2] * rz) * fSide;
+		const float down  = -rel[1];
+		const float ahead = rel[0] * fx + rel[2] * fz;
+		return out >= kRigOut[0] && out <= kRigOut[1] && down >= kRigDown[0] && down <= kRigDown[1]
+			&& ahead >= kRigAhead[0] && ahead <= kRigAhead[1];
 	}
 
 	// Which of this hand's slots it is inside, nearest first; -1 none.
@@ -495,7 +538,7 @@ namespace
 		int nBest = -1; float fBest = 1e9f;
 		for (int sl = 0; sl < SLOT_COUNT; ++sl)
 		{
-			if (kSlots[sl].nHand != nHand) continue;
+			if (Slot(sl).nHand != nHand) continue;
 			if (sl == SLOT_POUCH && !s_bManual) continue;
 			if (sl != SLOT_POUCH && !s_bHolsters) continue;
 			// THE HOUSE STANDARD: two holsters and the pouch, nothing else on the body.
@@ -503,7 +546,8 @@ namespace
 			if (sl == SLOT_CHEST || sl == SLOT_BELT) continue;
 			float c[3]; SlotPoint(sl, c);
 			const float d = Dist3(p, c);
-			if (d < kSlots[sl].r && d < fBest) { fBest = d; nBest = sl; }
+			const bool bIn = RigSlot(sl) ? InRigBox(sl, p) : (d < Slot(sl).r);
+			if (bIn && d < fBest) { fBest = d; nBest = sl; }
 		}
 		if (pDist) *pDist = fBest;
 		return nBest;
@@ -516,7 +560,7 @@ namespace
 		const int nPick = PickForSlot(pWM, pStats, nSlot);
 		const int nMelee = (int)pWM->MeleeWeapon();
 		const bool bFists = (nCur == nMelee) || CategoryOf(nCur) == CAT_NONE;
-		const SlotDef& d = kSlots[nSlot];
+		const SlotDef& d = Slot(nSlot);
 
 		if (nPick >= 0 && nPick == nCur)
 		{
@@ -2069,7 +2113,7 @@ namespace
 
 const char* SlotName(int nSlot)
 {
-	return (nSlot >= 0 && nSlot < SLOT_COUNT) ? kSlots[nSlot].pName : "none";
+	return (nSlot >= 0 && nSlot < SLOT_COUNT) ? Slot(nSlot).pName : "none";
 }
 
 bool GripTaken(int nHand)
@@ -2661,6 +2705,115 @@ bool TakeThrow(CWeaponModel* pWM, LTVector* pDir, float* pfVelocity)
 	VRLog::Msg("VRThrow: %s sent at %.0f units/s (%.2f of its own %.0f, plus the run %.0f), toward (%.2f %.2f %.2f)",
 		pA ? pA->szName : "?", *pfVelocity, k, fBase, vCarry.Mag(), pDir->x, pDir->y, pDir->z);
 	return true;
+}
+
+// THE SHOULDER RIG'S LEATHER (his tan, 30 Dec 2026): the holster and the pouch
+// from the Features layer's mesh (holgear.gdm, its piece 1 the holster and 2 the
+// pouch, variant 1 the Leftorium's), placed in the body's frame (the neck at the
+// origin, x to the body's right, y up, -z ahead) as the slots are, and handed to
+// the renderer with Cate's hands as one more world-space run each. The straps
+// (piece 0) are left out: with no body drawn they float and cover the gun. Its
+// texture has the light baked in; the renderer still dims it with the room.
+namespace
+{
+	struct RigPiece { int nPiece, nVariant; std::vector<float> v; std::vector<unsigned> idx; };
+	std::vector<RigPiece> s_Rig;
+	bool s_bRigTried = false, s_bRigOk = false;
+	const char* const kRigMesh = "gdh\\holgear_rig.gdm";
+	const char* const kRigTex  = "gdh\\holgear_rig.tga";
+
+	bool LoadRig()
+	{
+		FILE* f = fopen(kRigMesh, "rb");
+		if (!f) { VRLog::Msg("VRHolster: no %s - the shoulder rig's leather is not drawn", kRigMesh); return false; }
+		std::vector<unsigned char> b;
+		fseek(f, 0, SEEK_END); const long n = ftell(f); fseek(f, 0, SEEK_SET);
+		if (n > 0 && n < 64 * 1024 * 1024) { b.resize((size_t)n); if (fread(&b[0], 1, b.size(), f) != b.size()) b.clear(); }
+		fclose(f);
+		const size_t kHead = 144;
+		uint32_t u = 0;
+		if (b.size() < kHead || memcmp(&b[0], "GODGEAR1", 8) || (memcpy(&u, &b[8], 4), u) != 2)
+		{ VRLog::Msg("VRHolster: %s is not a gear mesh (version 2)", kRigMesh); return false; }
+		uint32_t np = 0; memcpy(&np, &b[12], 4);
+		size_t at = kHead;
+		for (uint32_t i = 0; i < np && i < 16; ++i)
+		{
+			uint32_t h[4];
+			if (b.size() - at < 16) return false;
+			memcpy(h, &b[at], 16); at += 16;
+			const size_t nvB = (size_t)h[2] * 32, niB = (size_t)h[3] * 4;
+			if (h[2] == 0 || h[3] % 3 || b.size() - at < nvB + niB) return false;
+			RigPiece pc; pc.nPiece = (int)h[0]; pc.nVariant = (int)h[1];
+			pc.v.resize((size_t)h[2] * 8); memcpy(&pc.v[0], &b[at], nvB); at += nvB;
+			pc.idx.resize(h[3]); memcpy(&pc.idx[0], &b[at], niB); at += niB;
+			for (size_t k = 0; k < pc.idx.size(); ++k) if (pc.idx[k] >= h[2]) return false;
+			if (pc.nPiece == 1 || pc.nPiece == 2) s_Rig.push_back(pc);	// the holster, the pouch
+		}
+		VRLog::Msg("VRHolster: the shoulder rig's leather loaded (%u pieces kept of %u)", (unsigned)s_Rig.size(), np);
+		return !s_Rig.empty();
+	}
+}
+
+void AddRigToHands(VRHandsFrame& f)
+{
+	if (!s_bRig || !s_bBodyInit || !VRShared::IsLive()) return;
+	if (GetConsoleFloat("VRRigShow", 1.0f) <= 0.0f) return;
+	if (!s_bRigTried) { s_bRigTried = true; s_bRigOk = LoadRig(); }
+	if (!s_bRigOk) return;
+	LTVector vEye, vR, vU, vF;
+	if (!CameraFrame(vEye, vR, vU, vF)) return;
+	const VRSharedState& s = VRShared::State();
+	const int nVariant = VRShared::SwapHands() ? 1 : 0;
+	const float b = s_fBodyYawDeg * kD2R;
+	const float fx = -(float)sin(b), fz = -(float)cos(b);	// the body's ahead, in tracking
+	const float rx =  (float)cos(b), rz = -(float)sin(b);	// its right
+	for (size_t i = 0; i < s_Rig.size(); ++i)
+	{
+		const RigPiece& pc = s_Rig[i];
+		if (pc.nVariant != nVariant) continue;
+		// both pieces, as the rig is worn (VRRigPouchAlways 0: the pouch only with manual reload)
+		if (pc.nPiece == 2 && !s_bManual && GetConsoleFloat("VRRigPouchAlways", 1.0f) <= 0.0f) continue;
+		if (f.nRuns >= VRHANDS_MAX_RUNS) return;
+		const uint32_t nNeed = (uint32_t)pc.idx.size();
+		if (f.nVerts + nNeed > VRHANDS_MAX_VERTS)
+		{
+			static int s_nNoRoom = 0;
+			if (s_nNoRoom++ < 3)
+				VRLog::Msg("VRHolster: the rig's piece %d (%u vertices) does not fit the %u left", pc.nPiece, nNeed,
+					(unsigned)(VRHANDS_MAX_VERTS - f.nVerts));
+			continue;
+		}
+		VRHandRun& run = f.runs[f.nRuns];
+		VRHandVert* o = f.verts + f.nVerts;
+		LTVector vSum(0.0f, 0.0f, 0.0f);
+		for (uint32_t k = 0; k < nNeed; ++k)
+		{
+			const float* v = &pc.v[(size_t)pc.idx[k] * 8];
+			// body (x right, y up, -z ahead) to tracking, from the neck
+			const float t[3] = { s_vNeck[0] + rx * v[0] + fx * (-v[2]),
+								 s_vNeck[1] + v[1],
+								 s_vNeck[2] + rz * v[0] + fz * (-v[2]) };
+			const float nT[3] = { rx * v[3] + fx * (-v[5]), v[4], rz * v[3] + fz * (-v[5]) };
+			const LTVector w = TrackToWorld(s, t, vEye, vR, vU, vF);
+			const LTVector nw = TrackDirToWorld(nT, vR, vU, vF);
+			o[k].fPos[0] = w.x; o[k].fPos[1] = w.y; o[k].fPos[2] = w.z;
+			o[k].fNrm[0] = nw.x; o[k].fNrm[1] = nw.y; o[k].fNrm[2] = nw.z;
+			o[k].fUV[0] = v[6]; o[k].fUV[1] = 1.0f - v[7];	// the file's v counts from the image's bottom row
+			vSum += w;
+		}
+		const LTVector c = vSum / (float)nNeed;
+		run.fLightAt[0] = c.x; run.fLightAt[1] = c.y; run.fLightAt[2] = c.z;
+		strncpy(run.szTex, kRigTex, sizeof(run.szTex) - 1); run.szTex[sizeof(run.szTex) - 1] = 0;
+		run.nStart = f.nVerts; run.nCount = nNeed;
+		f.nVerts += nNeed; ++f.nRuns;
+		static int s_nSaid = 0;
+		if (s_nSaid < 4)
+		{
+			++s_nSaid;
+			VRLog::Msg("VRHolster: the rig's %s drawn (%s), %u vertices, at (%.0f %.0f %.0f), eye (%.0f %.0f %.0f)",
+				pc.nPiece == 1 ? "holster" : "pouch", nVariant ? "Leftorium" : "right-handed", nNeed, c.x, c.y, c.z, vEye.x, vEye.y, vEye.z);
+		}
+	}
 }
 
 // A ROOM point (tracking space, metres) in the WORLD, from the real eye, as the hands are drawn.

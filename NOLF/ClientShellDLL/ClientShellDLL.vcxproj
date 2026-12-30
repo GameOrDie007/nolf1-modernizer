@@ -529,12 +529,33 @@ call "D:\GameDev\no-one-lives-forever-master\NOLF\_after_build_debug.bat"</Comma
     <ClCompile Include="VRMagModels.cpp" />
     <ClCompile Include="VRNetSmooth.cpp" />
     <ClCompile Include="VRWalk.cpp" />
+    <ClCompile Include="VRDeck.cpp" />
+    <ClCompile Include="VRDeckNet.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="VRPhysical.cpp" />
     <ClCompile Include="VRCrash.cpp" />
     <ClCompile Include="VRPrims.cpp" />
     <ClCompile Include="VRHands.cpp" />
     <ClCompile Include="VRKeyboard.cpp" />
     <ClCompile Include="VRServices.cpp" />
+    <ClCompile Include="GameOrDieOptions.cpp" />
+    <ClCompile Include="FolderGameOrDie.cpp" />
+    <ClCompile Include="gdo\gdo_draw.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="gdo\gdo_menu.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="gdo\gdo_settings.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="gdo\gdo_standard.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="gdo\gdo_testing.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="VideoFX.cpp" />
     <ClCompile Include="VKDefs.cpp" />
     <ClCompile Include="WeaponChooser.cpp" />
@@ -775,6 +796,9 @@ call "D:\GameDev\no-one-lives-forever-master\NOLF\_after_build_debug.bat"</Comma
     <ClInclude Include="VRShared.h" />
     <ClInclude Include="VRKeyboard.h" />
     <ClInclude Include="VRServices.h" />
+    <ClInclude Include="GameOrDieOptions.h" />
+    <ClInclude Include="FolderGameOrDie.h" />
+    <ClInclude Include="gdo\gdo.h" />
     <ClInclude Include="VRBinds.h" />
     <ClInclude Include="VRBook.h" />
     <ClInclude Include="VRFeatures.h" />
@@ -786,6 +810,7 @@ call "D:\GameDev\no-one-lives-forever-master\NOLF\_after_build_debug.bat"</Comma
     <ClInclude Include="VRMagModels.h" />
     <ClInclude Include="VRNetSmooth.h" />
     <ClInclude Include="VRWalk.h" />
+    <ClInclude Include="VRDeck.h" />
     <ClInclude Include="VRPhysical.h" />
     <ClInclude Include="VRCrash.h" />
     <ClInclude Include="VRPrims.h" />

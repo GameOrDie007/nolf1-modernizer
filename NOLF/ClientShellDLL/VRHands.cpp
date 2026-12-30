@@ -853,6 +853,7 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 	if (!bWant || !g_bLoaded || !bShow || !VRShared::IsLive())
 	{
 		g_Req[0].h = g_Req[1].h = LTNULL;	// no hands, no cuffs to show anything on
+		if (bShow) VRPhysical::AddRigToHands(s_out);	// the shoulder rig is worn with or without our hands
 		if (pfn) pfn(&s_out);			// an empty frame: nothing stale is drawn
 		return;
 	}
@@ -990,6 +991,7 @@ void VRHands_Publish(const VRModelFrame& f, int nViewInst, HLOCALOBJ hViewWeapon
 		}
 	}
 	s_out.nFlags = (g_vtHideGun.GetFloat() > 0.0f) ? VRHANDS_F_HIDEGUNHANDS : 0u;
+	VRPhysical::AddRigToHands(s_out);	// the shoulder rig's leather, after the hands
 	if (pfn) pfn(&s_out);
 
 	// THE CUFFS' SCREENS, from the cuffs just placed. Upright to the eyes (world up laid

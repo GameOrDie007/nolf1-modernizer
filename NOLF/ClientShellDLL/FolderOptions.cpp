@@ -132,7 +132,8 @@ void    CFolderOptions::OnFocus(LTBOOL bFocus)
 	CBaseFolder::OnFocus(bFocus);
 }
 
-// THE OPTIONS PAGE IN THE HEADSET. VR Options first, then the pages a player
+// THE OPTIONS PAGE IN THE HEADSET. VR Fine-Tuning first (the small VR
+// settings; the big ones are Game Or Die Options, on the main menu), then the pages a player
 // in a headset needs, and everything else behind "Show advanced options".
 // The Display page only sets a flat screen (the headset sets the size), the
 // Controls page is keyboard, mouse and joystick, and Interface and Jukebox
@@ -142,7 +143,7 @@ void    CFolderOptions::OnFocus(LTBOOL bFocus)
 void CFolderOptions::AddVRRows()
 {
 	const bool bAdvanced = GetConsoleInt("VRShowAdvanced", 0) > 0;
-	AddTextItem("VR Options",		FOLDER_CMD_VR,			0);
+	AddTextItem("VR Fine-Tuning",	FOLDER_CMD_VR,			0);
 	CLTGUITextItemCtrl* pGap = AddTextItem(" ", 0, 0);
 	if (pGap) pGap->Enable(LTFALSE);
 	AddTextItem(IDS_GAME_OPTIONS,	FOLDER_CMD_GAME,		IDS_HELP_GAME_OPTIONS);

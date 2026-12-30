@@ -12,12 +12,14 @@
 #include "GameClientShell.h"
 #include "ModelButeMgr.h"
 #include "SDL.h"
+#include "FolderGameOrDie.h"
 #include "VRBook.h"
 
 extern CGameClientShell* g_pGameClientShell;
 namespace
 {
 	const uint32 CMD_BOOK = FOLDER_CMD_CUSTOM + 1;
+	const uint32 CMD_GDO  = FOLDER_CMD_CUSTOM + 2;
 
 	void QuitCallBack(LTBOOL bReturn, void *pData)
 	{
@@ -69,15 +71,23 @@ LTBOOL CFolderMain::Build()
 	AddLink(IDS_OPTIONS,FOLDER_CMD_OPTIONS,	IDS_HELP_OPTIONS,pos.x,	pos.y);
 
 	pos = g_pLayoutMgr->GetFolderCustomPoint((eFolderID)m_nFolderID,"QuitPos");
+	const LTIntPt opt = g_pLayoutMgr->GetFolderCustomPoint((eFolderID)m_nFolderID,"OptionsPos");
+	const int nStep = pos.y - opt.y;
+	// GAME OR DIE OPTIONS (house standard, 30 Dec 2026): the big settings, right
+	// under Options. Quit's place, and what was there moves a row down.
+	{
+		CLTGUITextItemCtrl* pGdo = CreateTextItem((char*)"Game Or Die", CMD_GDO, 0);	// (the whole name ran past the menu's panel)
+		if (pGdo) AddFixedControl(pGdo, pos);
+		pos.y += nStep;
+	}
 	// THE MANUAL, as a book in the hand, when it ships beside the game: in
 	// Quit's place, and Quit one row further down. In VR the controller's Menu
 	// button opens this menu, so the row is here as well as on the Esc menu.
 	if (VRBook::Installed())
 	{
-		const LTIntPt opt = g_pLayoutMgr->GetFolderCustomPoint((eFolderID)m_nFolderID,"OptionsPos");
 		m_pBook = CreateTextItem((char*)"Game Tome", CMD_BOOK, 0);
 		if (m_pBook) AddFixedControl(m_pBook, pos);
-		pos.y += pos.y - opt.y;
+		pos.y += nStep;
 	}
 	AddLink(IDS_EXIT,FOLDER_CMD_QUIT,IDS_HELP_EXIT,	pos.x,	pos.y);
 
@@ -176,6 +186,12 @@ uint32 CFolderMain::OnCommand(uint32 dwCommand, uint32 dwParam1, uint32 dwParam2
 	case FOLDER_CMD_RESUME:
 		{
 			Escape();
+			break;
+		}
+	case CMD_GDO:
+		{
+			// Without our renderer there is no picture: VR Fine-Tuning instead.
+			m_pFolderMgr->SetCurrentFolder(CFolderGameOrDie::Available() ? FOLDER_ID_GAMEORDIE : FOLDER_ID_VR);
 			break;
 		}
 	case CMD_BOOK:

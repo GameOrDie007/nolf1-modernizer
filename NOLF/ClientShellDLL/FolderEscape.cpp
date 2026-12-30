@@ -8,6 +8,7 @@
 #include "ClientRes.h"
 #include "WinUtil.h"
 #include "VRBook.h"
+#include "FolderGameOrDie.h"
 
 #include "GameClientShell.h"
 extern CGameClientShell* g_pGameClientShell;
@@ -15,6 +16,7 @@ extern CGameClientShell* g_pGameClientShell;
 namespace
 {
 	const uint32 CMD_BOOK = FOLDER_CMD_CUSTOM + 1;
+	const uint32 CMD_GDO  = FOLDER_CMD_CUSTOM + 2;
 
 	void QuitCallBack(LTBOOL bReturn, void *pData)
 	{
@@ -50,14 +52,15 @@ LTBOOL CFolderEscape::Build()
 
 	m_pResumeCtrl = AddTextItem(IDS_RESUME, FOLDER_CMD_RESUME, IDS_HELP_RESUME);
 
-	// VR Options is the first row of Options (FolderOptions), one place
-	// reachable from here and from the main menu.
+	// GAME OR DIE OPTIONS, the big settings, under Options (as on the main
+	// menu); the small ones are VR Fine-Tuning, the first row of Options.
 
 	m_pLoadCtrl = AddTextItem(IDS_LOADGAME,	FOLDER_CMD_LOAD_GAME, IDS_HELP_LOAD);
 
 	m_pSaveCtrl = AddTextItem(IDS_SAVEGAME,	FOLDER_CMD_SAVE_GAME, IDS_HELP_SAVE);
 
 	AddTextItem(IDS_OPTIONS, FOLDER_CMD_OPTIONS, IDS_HELP_OPTIONS);
+	AddTextItem((char*)"Game Or Die", CMD_GDO, 0);	// (the whole name ran past the menu's panel)
 
 	// THE MANUAL, as a book in the hand, when it ships beside the game. Greyed
 	// until the host's book layer says it can draw it.
@@ -116,6 +119,12 @@ uint32 CFolderEscape::OnCommand(uint32 dwCommand, uint32 dwParam1, uint32 dwPara
 	case FOLDER_CMD_RESUME:
 		{
 			Escape();
+			break;
+		}
+	case CMD_GDO:
+		{
+			// Without our renderer there is no picture: VR Fine-Tuning instead.
+			m_pFolderMgr->SetCurrentFolder(CFolderGameOrDie::Available() ? FOLDER_ID_GAMEORDIE : FOLDER_ID_VR);
 			break;
 		}
 	case CMD_BOOK:

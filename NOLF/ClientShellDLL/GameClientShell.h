@@ -215,6 +215,8 @@ class CGameClientShell : public IClientShell
 		void		VRPublishLoadingScreen();
 
 		PlayerState	GetPlayerState()	const { return m_ePlayerState; }
+		// The Stream Deck link (VRDeck.cpp) presses the game's own commands.
+		void		VRDeckCommand(int nCmd, bool bOn) { if (bOn) OnCommandOn(nCmd); else OnCommandOff(nCmd); }
         LTBOOL      IsPlayerDead()      const { return (m_ePlayerState == PS_DEAD || m_ePlayerState == PS_DYING); }
 
         // THE 2D CROSSHAIR AND THE WORLD MARKER ARE THE SAME ANSWER TWICE.

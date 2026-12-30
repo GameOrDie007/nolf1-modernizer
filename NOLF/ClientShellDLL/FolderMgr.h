@@ -88,6 +88,11 @@ enum eFolderID
 	FOLDER_ID_VR_WORLD,		// Hands in the World (VRPhysical.h, round 2), appended likewise
 	FOLDER_ID_VR_GRAPHICS,	// Graphics: resolution, refresh rate, anti-aliasing, stats, the observer view
 	FOLDER_ID_VR_SAVES,		// Saves and Updates: autosave, the update check, the Discord status (VRServices.h)
+	// GAME OR DIE OPTIONS (30 Dec 2026): the big settings in the house's menu,
+	// a row of the main menu (FolderGameOrDie). Its rows left VR Fine-Tuning,
+	// so the Graphics and Saves pages above are empty and nothing opens them.
+	FOLDER_ID_GAMEORDIE,
+	FOLDER_ID_VR_ONLINE,	// VR Fine-Tuning > Online, appended likewise
 
 	//this must be the last id
 	FOLDER_ID_UNASSIGNED,

@@ -21,8 +21,11 @@
 class CGameClientShell;
 class CMissionData;
 
+struct VRDeckAccess;
+
 class CPlayerStats
 {
+	friend struct VRDeckAccess;	// the Stream Deck link reads the HUD's numbers (VRDeck.cpp)
 public:
 
 	CPlayerStats();

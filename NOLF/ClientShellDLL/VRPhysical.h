@@ -51,8 +51,14 @@ class CWeaponModel;
 struct WEAPON;
 struct AMMO;
 
+struct VRHandsFrame;
+
 namespace VRPhysical
 {
+	// THE SHOULDER RIG: its holster and pouch added to the hands' frame as more
+	// runs, when VRHolsters is on with VRHolsterLayout 1 (VRHands_Publish, before it is sent).
+	void	AddRigToHands(VRHandsFrame& f);
+
 	// Once a frame while the controllers drive the game in play (from
 	// VRUpdateControllerInput, after VRBinds::Update and before any grip is
 	// read). bRiding: on a vehicle, where the grips are the handlebars.

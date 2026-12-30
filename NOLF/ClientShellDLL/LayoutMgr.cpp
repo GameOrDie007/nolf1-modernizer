@@ -303,6 +303,8 @@ char s_aFolderTag[FOLDER_ID_UNASSIGNED+1][32] =
 	"FolderVR",				//FOLDER_ID_VR_WORLD
 	"FolderVR",				//FOLDER_ID_VR_GRAPHICS
 	"FolderVR",				//FOLDER_ID_VR_SAVES
+	"FolderVR",				//FOLDER_ID_GAMEORDIE: the same backdrop as the VR pages
+	"FolderVR",				//FOLDER_ID_VR_ONLINE
 
 	LO_DEFAULT_TAG			//FOLDER_ID_UNASSIGNED,
 

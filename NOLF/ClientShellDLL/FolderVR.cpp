@@ -103,11 +103,13 @@ CFolderVR::CFolderVR()
 	m_pHolo[0] = m_pHolo[1] = m_pHolo[2] = LTNULL;
 	m_bBindFrame   = false;
 	for (int a = 0; a < VRBinds::ACT_COUNT; ++a) { m_pBindRows[a] = LTNULL; m_nBind[a] = 0; }
-	m_bHolsters      = LTFALSE;
+	m_nHolsterRow    = 0;
+	m_nHolsterLayout = 0;
 	m_nHolsterHeight = 15;
 	m_bManualReload  = LTFALSE;
 	m_bSwingMelee    = LTFALSE;
 	m_bWristHud      = LTFALSE;
+	m_bStreamDeck    = LTTRUE;
 	m_bGlassesToFace = LTFALSE;
 	m_bThrowByHand   = LTFALSE;
 	m_bTwoHanded     = LTFALSE;
@@ -148,7 +150,7 @@ LTBOOL CVRPhysPresetCtrl::OnLeft()
 
 int CFolderVR::PhysicalPresetNow() const
 {
-	const int nOn = (m_bHolsters ? 1 : 0) + (m_bManualReload ? 1 : 0) + (m_bSwingMelee ? 1 : 0)
+	const int nOn = (m_nHolsterRow > 0 ? 1 : 0) + (m_bManualReload ? 1 : 0) + (m_bSwingMelee ? 1 : 0)
 				  + (m_bWristHud ? 1 : 0) + (m_bGlassesToFace ? 1 : 0) + (m_bThrowByHand ? 1 : 0)
 				  + (m_bTwoHanded ? 1 : 0) + (m_bRackSlide ? 1 : 0) + (m_bAmmoOnGun ? 1 : 0);
 	return (nOn == 0) ? 0 : (nOn == 9) ? 1 : 2;
@@ -158,7 +160,9 @@ void CFolderVR::ApplyPhysicalPreset(int nPreset)
 {
 	UpdateData(LTTRUE);
 	const LTBOOL b = (nPreset == 1) ? LTTRUE : LTFALSE;
-	m_bHolsters = m_bManualReload = m_bSwingMelee = m_bWristHud = m_bGlassesToFace = m_bThrowByHand = m_bTwoHanded = b;
+	// Holsters on keep the player's own layout (the hip or the shoulder rig).
+	m_nHolsterRow = b ? 1 + m_nHolsterLayout : 0;
+	m_bManualReload = m_bSwingMelee = m_bWristHud = m_bGlassesToFace = m_bThrowByHand = m_bTwoHanded = b;
 	m_bRackSlide = b;
 	// Physical also crouches for real and shows the ammo on the gun; Buttons
 	// leaves both off.
@@ -173,26 +177,27 @@ CFolderVR::~CFolderVR()
 {
 }
 
-// ONE CLASS, SIX PAGES. Options > VR was a single page of twenty settings,
-// and a long list of settings is hard to find anything in. So now there is a
-// short first page with Recenter and a row per topic, then one
-// page per topic. Each page is its own folder id, so the game's Back and its
-// folder history work as on every other page; Build picks the rows by id.
-// Every page reads and writes ALL the VR settings on focus (OnFocus below),
-// so it does not matter which page a value was changed on.
+// ONE CLASS, SEVERAL PAGES. Each page is its own folder id, so the game's
+// Back and its folder history work as on every other page; Build picks the
+// rows by id. Every page reads and writes ALL the VR settings on focus
+// (OnFocus below), so it does not matter which page a value was changed on.
+//
+// VR FINE-TUNING (30 Dec 2026). The big settings moved to Game Or Die Options
+// (GameOrDieOptions.cpp), a row of the main menu and the pause menu; what is
+// left here is the small ones, on short pages. Every setting is in one place
+// only. The Graphics and Saves pages lost all their rows to it and nothing
+// opens them; the Controls page (the buttons) is opened from there.
 namespace
 {
 	struct VRPageLink { const char* pLabel; eFolderID eId; };
 	const VRPageLink kVRPages[] = {
-		{ "Turning and Moving", FOLDER_ID_VR_MOVE     },
-		{ "Your Body",          FOLDER_ID_VR_BODY     },
-		{ "Hands and Weapons",  FOLDER_ID_VR_HANDS    },
-		{ "Physical Play",      FOLDER_ID_VR_PHYSICAL },
-		{ "Hands in the World", FOLDER_ID_VR_WORLD    },
-		{ "Graphics",           FOLDER_ID_VR_GRAPHICS },
-		{ "Screen and Aim",     FOLDER_ID_VR_SCREEN   },
-		{ "Controls",           FOLDER_ID_VR_CONTROLS },
-		{ "Saves and Updates",  FOLDER_ID_VR_SAVES    },
+		{ "Your Body",           FOLDER_ID_VR_BODY     },
+		{ "Physical Play",       FOLDER_ID_VR_PHYSICAL },
+		{ "Reaching",            FOLDER_ID_VR_WORLD    },
+		{ "Aiming and the Gun",  FOLDER_ID_VR_HANDS    },
+		{ "Sticks and Triggers", FOLDER_ID_VR_MOVE     },
+		{ "HUD and Menu Screen", FOLDER_ID_VR_SCREEN   },
+		{ "Online",              FOLDER_ID_VR_ONLINE   },
 	};
 	const int kVRPageCount = sizeof(kVRPages) / sizeof(kVRPages[0]);
 }
@@ -253,9 +258,10 @@ void CFolderVR::AddRange(char* pLabel, int* pn, int nMin, int nMax, int nStep,
 LTBOOL CFolderVR::Build()
 {
 	const int nId = GetFolderID();
-	const char* pTitle = "VR Options";
+	const char* pTitle = "VR Fine-Tuning";
 	for (int p = 0; p < kVRPageCount; ++p)
 		if (kVRPages[p].eId == nId) pTitle = kVRPages[p].pLabel;
+	if (nId == FOLDER_ID_VR_CONTROLS) pTitle = "Buttons";
 	if (nId == FOLDER_ID_VR_STYLE) pTitle = "How do you want to play?";
 	CreateTitle((char*)pTitle);
 
@@ -285,10 +291,10 @@ LTBOOL CFolderVR::Build()
 			"Leftorium (left-handed)", "Swap sticks", "Gun follows hand", "Gun size",
 			"Hand movement", "Controller rumble", "Rumble strength %", "Gun forward / back", "Gun up / down", "Gun right / left", "Aim dot", "HUD", "VR captions", "[VR] in my name online", "Aim dot size",
 			"Show body (restart)", "See yourself in mirrors (restart)", "Crouch for real",
-			"Resolution (restart)", "Menu size % (restart)", "Menu distance cm (restart)", "Steady observer view (restart)", "Refresh rate", "Anti-aliasing (restart)", "Show stats", "Observer view through scopes", "Comfort vignette", "Damage from the side", "Hide status readout", "Large menu text",
+			"Resolution (restart)", "Menu size % (restart)", "Menu distance cm (restart)", "Steady observer view (restart)", "Refresh rate", "Anti-aliasing (restart)", "Show stats", "Observer view through scopes", "Stream Deck keys", "Comfort vignette", "Damage from the side", "Hide status readout", "Large menu text",
 			"Use / activate", "Previous weapon", "Next ammo type", "Paintball",
 			"Walk direction", "Analog walking", "Trigger pull", "Stick dead zone", "Stick full speed at",
-			"Physical play", "Holsters on the body", "Holster height", "Manual reload",
+			"Physical play", "Holsters", "Holster height", "Manual reload",
 			"Swing to hit", "Wrist display", "Glasses to your eyes", "Two hands on long guns", "Rack the slide", "Ammo on the gun", "Room-scale", "Wall fade",
 			"Pass the gun between hands", "Gun weight", "Reload hints", "Dropped magazines", "Grab from a distance",
 			"Catch grenades", "Doors and switches by hand", "Climb ladders by hand", "Swim with your arms",
@@ -303,20 +309,12 @@ LTBOOL CFolderVR::Build()
 	{
 	case FOLDER_ID_VR:
 	{
-		// RECENTER, AT THE TOP. It was both thumbsticks clicked together, which is
-		// also Virtual Desktop's own overlay, and the VR host treated the same
-		// chord as a debug trigger that saved three screenshots a time. Now: this
-		// row, or hold the headset's Meta button (the runtime's own recenter).
-		AddTextItem("Recenter", CMD_VR_RECENTER, 0);
-		// THE HOLODECK (house standard 26): fit the hands and each gun to the
-		// player's own controllers, and a firing range to try them. Only where
-		// its layer ships; greyed until a level is loaded (OnFocus).
+		// Recenter, the Holodeck and the testing switches are in Game Or Die
+		// Options now, with the big settings. A line says where.
 		m_pHolo[0] = m_pHolo[1] = m_pHolo[2] = LTNULL;
-		if (VRFeatures::Installed())
 		{
-			m_pHolo[0] = AddTextItem("Holodeck: fit hands and guns", CMD_VR_HOLO_GRIP, 0);
-			m_pHolo[1] = AddTextItem("Holodeck: Firing Range", CMD_VR_HOLO_RANGE, 0);
-			m_pHolo[2] = AddTextItem("Reset the Holodeck's fit", CMD_VR_HOLO_RESET, 0);
+			CLTGUITextItemCtrl* pWhere = AddTextItem((char*)"The big settings are on the main menu, under Game Or Die.", 0, 0, LTFALSE, GetSmallFont());
+			if (pWhere) pWhere->Enable(LTFALSE);
 		}
 		// THE UPDATE NOTICE (house standard 39): a line, only when the port's
 		// latest release is newer than this one. The game never downloads it.
@@ -342,132 +340,40 @@ LTBOOL CFolderVR::Build()
 		}
 		for (int p = 0; p < kVRPageCount; ++p)
 			AddTextItem((char*)kVRPages[p].pLabel, CMD_VR_PAGE + p, 0);
-
-		// VR_DEBUG_TOOLS, testing aids, not features. All off by default, all
-		// removable together: delete this block, the members in FolderVR.h, the
-		// two lines each in the read and write below, and the marked blocks in
-		// GameClientShell.cpp and MessageMgr.h.
-		// ONLY IN A BUILD THAT CAN ACT ON THEM. The code that applies these is
-		// compiled out of a release (VR_DEBUG_TOOLS 0), and a menu row that does
-		// nothing is a bug report waiting to be written, so a release does not
-		// show them.
-		if (VRDebugToolsBuilt())
-		{
-			AddOnOff("Debug: god mode",           &m_bDebugGod);
-			AddOnOff("Debug: walk through walls", &m_bDebugClip);
-			AddOnOff("Debug: all weapons+gear",   &m_bDebugArsenal);
-			// KILLS, and cannot be undone within a level: the server's remove-AI
-			// handler ignores its flag and detonates every AI it finds. Named for
-			// what it does.
-			AddOnOff("Debug: kill all enemies",   &m_bDebugNoAI);
-			AddOnOff("Debug: all missions",       &m_bDebugMissions);
-			// Where am I? So a bug report can carry coordinates and the desk harness
-			// can stand in the same spot: look-shot.ps1 -At "x,y,z".
-			AddOnOff("Debug: show position",      &m_bDebugPos);
-			AddOnOff("Debug: skip level (R grip + B)", &m_bDebugSkip);
-		}
+		// VR_DEBUG_TOOLS: the testing switches are the Testing page of Game Or
+		// Die Options (GameOrDieOptions.cpp), shown only in a build that can act
+		// on them. Their members here still read and write them on focus.
 		break;
 	}
 
 	case FOLDER_ID_VR_MOVE:
-		// Smooth turning is the default in every port; snap is the
-		// option for anyone it does not suit.
-		AddOnOff("Snap turning", &m_bSnapTurn);
-		// Degrees a second; 120 is the house default.
-		AddRange("Turn speed (deg/s)", &m_nTurnRate, 30, 240, 15, 120);
-		// COMFORT VIGNETTE (house section): the edges of the view darken while
-		// you move or turn with the sticks, quickly in and slowly out. Off by
-		// default, always.
-		{
-			CCycleCtrl* pCycle = AddCycleItem("Comfort vignette", 0, kGap, 0, &m_nVignette);
-			if (pCycle)
-			{
-				static const char* const kItems[] = { "Off", "Light", "Strong" };
-				for (int d = 0; d < 3; ++d)
-				{
-					HSTRING h = g_pLTClient->CreateString((char*)kItems[d]);
-					pCycle->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
-		// A left-handed player still moves with the left stick; this is for
-		// anyone who wants move and turn the other way round.
-		AddOnOff("Swap sticks", &m_bSwapSticks);
+		// STICKS AND TRIGGERS. Turning, the vignette, the walk direction, swap
+		// sticks and steering are in Game Or Die Options (VR, Controls).
 		// WORN CONTROLLERS (house rule 9 item 3): how far a trigger pull fires, how
 		// far the stick moves before anything happens, and how far it goes for full
 		// speed. The defaults are the feel the game always had.
 		AddRange("Trigger pull", &m_nTriggerPull, 10, 90, 5, 50, 0, 1.0f, 0, "%");
 		AddRange("Stick dead zone", &m_nStickDead, 5, 50, 5, 25, 0, 1.0f, 0, "%");
 		AddRange("Stick full speed at", &m_nStickFull, 50, 100, 5, 100, 0, 1.0f, 0, "%");
-		// WHICH WAY IS FORWARD (VRWalk.h). Head is what an omnidirectional
-		// treadmill needs, the player turns with their whole body and the
-		// treadmill only ever says "forward", and what many standing players
-		// prefer. Body is the game as it always was.
-		{
-			CCycleCtrl* pCycle = AddCycleItem("Walk direction", 0, kGap, 0, &m_nWalkDir);
-			if (pCycle)
-			{
-				static const char* const kDir[] = { "Body", "Head", "Off hand" };
-				for (int d = 0; d < 3; ++d)
-				{
-					HSTRING h = g_pLTClient->CreateString((char*)kDir[d]);
-					pCycle->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
 		// How far the stick is pushed is the speed, and its angle the exact
 		// direction, how a treadmill reports the player's pace.
 		AddOnOff("Analog walking", &m_bAnalogWalk);
-		// Snowmobile and motorcycle: hold both grips and the line between the
-		// controllers is the handlebar. Off, the right stick steers as before.
-		AddOnOff("Steer with both grips", &m_bSteerHands);
 		break;
 
 	case FOLDER_ID_VR_BODY:
 		// The body is a renderer switch (StubBody) and takes effect on the next
 		// launch; the label says so. The mirror too (StubMirrorBody).
 		AddOnOff("Show body (restart)", &m_bShowBody);
-		// Crouch down for real (about 30 cm below where your head was at the
-		// recenter) and Cate crouches, so she fits where a crouch fits.
-		AddOnOff("Crouch for real", &m_bRealCrouch);
-		// Walk around the room and Cate walks with you; walls stop her.
-		AddOnOff("Room-scale", &m_bRoomScale);
+		AddOnOff("See yourself in mirrors (restart)", &m_bMirrorBody);
+		// Crouch for real and room-scale are in Game Or Die Options (VR).
 		// Your head inside a wall she could not walk through goes dark.
 		AddOnOff("Wall fade", &m_bWallFade);
-		AddOnOff("See yourself in mirrors (restart)", &m_bMirrorBody);
 		// In VR the camera is the head: bobbing it moves the world under
 		// someone who is not moving, which is the textbook way to make a
 		// person ill. Asked for by name.
 		AddRange("Head bob", &m_nHeadBob, 0, 10, 1, 10, 0, 10.0f, 0, "%");
-		break;
-
-	case FOLDER_ID_VR_HANDS:
-		// THE LEFTORIUM (left-handed play), named for Ned Flanders' shop. The
-		// hands swap: the gun and its trigger in the left hand, the torch in the
-		// right. The sticks are their own row (Turning and Moving).
-		AddOnOff("Leftorium (left-handed)", &m_bLeftorium);
-		AddOnOff("Gun follows hand", &m_bGunAtHand);
-		AddRange("Gun size", &m_nGunScale, 1, 20, 1, 10, 0, 0.1f, 1, "x");
-		// TENTHS, like the aim dot. This slider stored WHOLE units and wrote them
-		// back, so opening the page turned the 3.46 default into 3, and the
-		// hand's travel came up short by 13% every time the page was opened.
-		AddRange("Hand movement", &m_nHandTravel, 10, 120, 2, 35, 0, 0.1f, 1, "x");
-		AddRange("Weapon sway", &m_nWeaponSway, 0, 10, 1, 10, 0, 10.0f, 0, "%");
-		// One switch for both kinds of buzz, firing and being hit: VRHaptics
-		// already gates both. VRHapticsDamage stays a console-only refinement.
-		AddOnOff("Controller rumble", &m_bRumble);
-		AddRange("Rumble strength %", &m_nRumbleStrength, 25, 300, 25, 100, 0, 1.0f, 0, "%");
-		// Every gun moved in the hand, on top of its own tuned grip:
-		// centimetres, -10 to +10 (the middle is 0).
-		AddRange("Gun forward / back", &m_nGunPos[0], 0, 20, 1, 10, 10, 1.0f, 0, " cm");
-		AddRange("Gun up / down", &m_nGunPos[1], 0, 20, 1, 10, 10, 1.0f, 0, " cm");
-		AddRange("Gun right / left", &m_nGunPos[2], 0, 20, 1, 10, 10, 1.0f, 0, " cm");
-		// CATE'S OWN HANDS: fingers that follow the trigger, grip and touch, at
-		// both controllers (VRHands.cpp). The gloves: ours, painted, or her
+		// THE GLOVES on Cate's hands (VRHands.cpp): ours, painted, or her
 		// outfit's own when setup has made them from the game's files.
-		AddOnOff("Cate's hands", &m_bCateHands);
 		{
 			CCycleCtrl* pCycle = AddCycleItem("Gloves", 0, kGap, 0, &m_nHandsOutfit);
 			if (pCycle)
@@ -481,55 +387,32 @@ LTBOOL CFolderVR::Build()
 				}
 			}
 		}
-		// PAINTBALL: every mark a shot leaves becomes a splat of paint. Modern is
-		// ours; Classic is the four-colour splat GoldenEye made famous. It
-		// changes the next mark; the ones already there stay.
-		{
-			CCycleCtrl* pCycle = AddCycleItem("Paintball", 0, kGap, 0, &m_nPaintball);
-			if (pCycle)
-			{
-				static const char* const kPaint[] = { "Off", "Modern", "Classic" };
-				for (int d = 0; d < 3; ++d)
-				{
-					HSTRING h = g_pLTClient->CreateString((char*)kPaint[d]);
-					pCycle->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
+		break;
+
+	case FOLDER_ID_VR_HANDS:
+		// AIMING AND THE GUN. The Leftorium, Cate's hands, the rumble and
+		// paintball are in Game Or Die Options; the gloves are on Your Body.
+		AddOnOff("Gun follows hand", &m_bGunAtHand);
+		AddRange("Gun size", &m_nGunScale, 1, 20, 1, 10, 0, 0.1f, 1, "x");
+		// TENTHS, like the aim dot. This slider stored WHOLE units and wrote them
+		// back, so opening the page turned the 3.46 default into 3, and the
+		// hand's travel came up short by 13% every time the page was opened.
+		// Every gun moved in the hand, on top of its own tuned grip:
+		// centimetres, -10 to +10 (the middle is 0).
+		AddRange("Gun forward / back", &m_nGunPos[0], 0, 20, 1, 10, 10, 1.0f, 0, " cm");
+		AddRange("Gun up / down", &m_nGunPos[1], 0, 20, 1, 10, 10, 1.0f, 0, " cm");
+		AddRange("Gun right / left", &m_nGunPos[2], 0, 20, 1, 10, 10, 1.0f, 0, " cm");
+		AddRange("Hand movement", &m_nHandTravel, 10, 120, 2, 35, 0, 0.1f, 1, "x");
+		AddRange("Weapon sway", &m_nWeaponSway, 0, 10, 1, 10, 0, 10.0f, 0, "%");
 		break;
 
 	case FOLDER_ID_VR_SCREEN:
 		AddOnOff("Aim dot", &m_bAimDot);
 		// Tenths of a world unit: 10 is a real laser dot, about 17 mm across.
 		AddRange("Aim dot size", &m_nAimDotSize, 3, 30, 1, 20, 0, 0.1f, 1, "");
-		// THE HUD (house standard 32): where the game's 2D HUD sits. Follows you
-		// holds still and glides back into view once you turn well away; Fixed in
-		// the room stays where it was put (a recenter brings it back); Locked to
-		// your view rides the head as before. VRHudFollow 1, 2, 0.
-		{
-			CCycleCtrl* pCycle = AddCycleItem("HUD", 0, kGap, 0, &m_nHudFollow);
-			if (pCycle)
-			{
-				static const char* const kHud[] = { "Follows you", "Fixed in the room", "Locked to your view" };
-				for (int d = 0; d < 3; ++d)
-				{
-					HSTRING h = g_pLTClient->CreateString((char*)kHud[d]);
-					pCycle->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
+		// Where the HUD sits (Follows you, Fixed, Locked) is in Game Or Die
+		// Options (Graphics), and the online rows have a page of their own.
 		AddOnOff("VR captions", &m_bVRCaptions);
-		// Multiplayer: "[VR] " in front of the name other players see
-		// (VRNetPlayerName, GameClientShell.cpp). Takes effect at the next join.
-		AddOnOff("[VR] in my name online", &m_bNameTag);
-		// Callouts online: First Blood, Double Kill, Multi Kill, the sprees
-		// (VRMatch.h). Silent, in the game's own font.
-		AddOnOff("Kill callouts online", &m_bCallouts);
-		// The death view online: the match on a table until the respawn.
-		AddOnOff("Match on a table when I die", &m_bMatchTable);
-		AddOnOff("Match on a table behind the menu", &m_bMatchPause);
 		AddOnOff("Large menu text", &m_bBigMenuText);
 		// DAMAGE FROM THE SIDE: Directional draws a slice of a ring in front of
 		// the eyes toward the attacker (and the flash at half); Classic is the
@@ -547,151 +430,55 @@ LTBOOL CFolderVR::Build()
 				}
 			}
 		}
-		// THE MENU SCREEN'S SIZE AND DISTANCE are the player's. The host places
-		// the panel at launch, so play-vr.ps1 reads these from autoexec.cfg.
-		AddRange("Menu size % (restart)", &m_nMenuSize, 50, 150, 10, 100, 0, 1.0f, 0, "%");
+		// THE MENU SCREEN'S DISTANCE is the player's (its size is in Game Or Die
+		// Options). The host places the panel at launch, so play-vr.ps1 reads
+		// it from autoexec.cfg.
 		AddRange("Menu distance cm (restart)", &m_nMenuDist, 100, 300, 10, 170, 0, 1.0f, 0, " cm");
 		AddOnOff("Hide status readout", &m_bHudHide);
+		// The frame rate, the frames that missed the headset, and the eye size.
+		AddOnOff("Show stats", &m_bShowStats);
+		break;
+
+	case FOLDER_ID_VR_ONLINE:
+		// Multiplayer: "[VR] " in front of the name other players see
+		// (VRNetPlayerName, GameClientShell.cpp). Takes effect at the next join.
+		AddOnOff("[VR] in my name online", &m_bNameTag);
+		// Callouts online: First Blood, Double Kill, Multi Kill, the sprees
+		// (VRMatch.h). Silent, in the game's own font.
+		AddOnOff("Kill callouts online", &m_bCallouts);
+		// The death view online: the match on a table until the respawn.
+		AddOnOff("Match on a table when I die", &m_bMatchTable);
+		AddOnOff("Match on a table behind the menu", &m_bMatchPause);
 		break;
 
 	case FOLDER_ID_VR_SAVES:
-		// AUTOSAVES (house standard 33): every few minutes of play and soon
-		// after an objective, at a quiet moment, three rotating slots that the
-		// Load page lists as Autosaves. Off stops both.
-		{
-			CCycleCtrl* pCycle = AddCycleItem("Autosave", 0, kGap, 0, &m_nAutosave);
-			if (pCycle)
-			{
-				static const char* const kItems[] = { "Off", "Every 5 minutes", "Every 10 minutes", "Every 15 minutes" };
-				for (int d = 0; d < 4; ++d)
-				{
-					HSTRING h = g_pLTClient->CreateString((char*)kItems[d]);
-					pCycle->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
-		// One question to the port's GitHub releases at start; a line on the
-		// first VR Options page when there is a newer one. Nothing downloads.
-		AddOnOff("Check for updates", &m_bUpdateCheck);
-		// What you are playing on your Discord profile, with a link to get it.
-		AddOnOff("Show on Discord", &m_bDiscord);
+		// EMPTY SINCE GAME OR DIE OPTIONS (30 Dec 2026): autosave, the update
+		// check and Discord are on its Game page, and nothing opens this one.
 		break;
 
 	case FOLDER_ID_VR_GRAPHICS:
-		// PERCENT OF THE HEADSET'S OWN RESOLUTION. The game's screen size is fixed
-		// when it starts, so the launcher applies this on the next launch
-		// (play-vr.ps1 reads it from autoexec.cfg with the headset's recommended
-		// size); the label says so. 100 is the headset's size; lower is lighter on
-		// a weaker GPU. A row that names its value: as a slider it showed no
-		// number, and players asked what they had set.
-		{
-			CCycleCtrl* pRes = AddCycleItem("Resolution (restart)", 0, kGap, 0, &m_nResIdx);
-			if (pRes)
-			{
-				for (int r = 60; r <= 125; r += 5)
-				{
-					char sz[8];
-					sprintf(sz, "%d%%", r);
-					HSTRING h = g_pLTClient->CreateString(sz);
-					pRes->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
-		// THE HEADSET'S REFRESH RATE: only the rates the headset offers, lowest
-		// first, filled in OnFocus from the host (block v23). Changed at once on
-		// leaving the page, no restart. Above 95 the game runs at the rate halved
-		// until it is under 110 (120 Hz: 60 game frames, each shown twice).
-		m_pRefreshCtrl = AddCycleItem("Refresh rate", 0, kGap, 0, &m_nRefreshIdx);
-		// MULTISAMPLING in the renderer (StubMSAA). Measured free at 4x; the
-		// shards it once drew through alpha-tested lattices were the world pass
-		// not clearing, fixed in the renderer. Set at launch, so: restart.
-		{
-			CCycleCtrl* pCycle = AddCycleItem("Anti-aliasing (restart)", 0, kGap, 0, &m_nAntiAlias);
-			if (pCycle)
-			{
-				static const char* const kItems[] = { "Off", "2x", "4x", "8x" };
-				for (int d = 0; d < 4; ++d)
-				{
-					HSTRING h = g_pLTClient->CreateString((char*)kItems[d]);
-					pCycle->AddString(h);
-					g_pLTClient->FreeString(h);
-				}
-			}
-		}
-		// The frame rate, the frames that missed the headset, and the eye size.
-		AddOnOff("Show stats", &m_bShowStats);
-		// THE DESKTOP VIEW for a stream or a recording: on, the monitor shows a
-		// steadied, level cut-out of the right eye that follows the head's turns
-		// but not its wobble; off, the eye as it is. The host sets it up at
-		// launch, so the label says restart.
-		AddOnOff("Steady observer view (restart)", &m_bSpectator);
-		// A scope at the eye fills the desktop view with its picture (0.2 s fade).
-		AddOnOff("Observer view through scopes", &m_bScopeObserver);
+		// EMPTY SINCE GAME OR DIE OPTIONS (30 Dec 2026): resolution, refresh rate,
+		// anti-aliasing, the desktop view and the Stream Deck are in it (Graphics,
+		// Game), show stats is on HUD and Menu Screen, and nothing opens this one.
 		break;
 
 	case FOLDER_ID_VR_PHYSICAL:
 	{
-		// THE GAME IN YOUR HANDS (VRPhysical.h). Every part is its own row and
-		// every button still does what it did: the wheel and the D-pad still
-		// change weapons, the reload button still reloads (with manual reload
-		// it ejects), the trigger with the fists still chops.
-		CVRPhysPresetCtrl* pP = debug_new(CVRPhysPresetCtrl);
-		HSTRING hStr = g_pLTClient->CreateString("Physical play");
-		const LTBOOL bOk = pP->Create(g_pLTClient, hStr, GetDefaultFont(), kGap, 0, &m_nPhysPreset, m_nAlignment);
-		g_pLTClient->FreeString(hStr);
-		if (!bOk) debug_delete(pP);
-		else
-		{
-			static const char* const kPreset[] = { "Buttons (simple)", "Physical", "Custom" };
-			for (int s = 0; s < 3; ++s)
-			{
-				HSTRING h = g_pLTClient->CreateString((char*)kPreset[s]);
-				pP->AddString(h);
-				g_pLTClient->FreeString(h);
-			}
-			pP->SetColor(m_hSelectedColor, m_hNonSelectedColor, m_hDisabledColor);
-			pP->SetHelpID(0);
-			pP->SetTransparentColor(m_hTransparentColor);
-			pP->m_pFolder = this;
-			AddFreeControl(pP);
-		}
-		// Draw by gripping where it is worn: gun-side hip, over the gun-side
-		// shoulder, the chest, the belt. Grip at the slot of the gun in the
-		// hand to put it away.
-		AddOnOff("Holsters on the body", &m_bHolsters);
+		// THE GAME IN YOUR HANDS (VRPhysical.h), the small parts of it. Physical
+		// or Buttons, the holsters, manual reload, swing to hit, the wrist
+		// display and two hands are in Game Or Die Options. Every button still
+		// does what it did.
 		// Centimetres, -15 to +15 (the middle is 0): all the holsters up or down.
 		AddRange("Holster height", &m_nHolsterHeight, 0, 30, 1, 15, 15, 1.0f, 0, " cm");
-		// The reload button ejects; the off hand brings a clip from the pouch
-		// on the off-side hip to the gun.
-		AddOnOff("Manual reload", &m_bManualReload);
 		// With manual reload: a gun fired empty needs its slide pulled by
 		// the off hand after the new clip goes in.
 		AddOnOff("Rack the slide", &m_bRackSlide);
-		// A hand swung fast enough hits who it passes through.
-		AddOnOff("Swing to hit", &m_bSwingMelee);
-		// Health, armor and the clip on the off-hand wrist.
-		AddOnOff("Wrist display", &m_bWristHud);
-		// The clip and the rounds left, beside the gun. Not part of the
-		// Physical/Buttons choice: it suits either.
+		// The clip and the rounds left, beside the gun.
 		AddOnOff("Ammo on the gun", &m_bAmmoOnGun);
 		// The sunglasses go on only while they are held to the eyes.
 		AddOnOff("Glasses to your eyes", &m_bGlassesToFace);
 		// The coin and the lipsticks: hold the trigger, swing, let go.
 		AddOnOff("Throw by hand", &m_bThrowByHand);
-		// The off hand on a long gun's front: the gun aims from hand to hand.
-		AddOnOff("Two hands on long guns", &m_bTwoHanded);
-		break;
-	}
-
-	case FOLDER_ID_VR_WORLD:
-	{
-		// HANDS IN THE WORLD (VRPhysical.h, the last big update's second round):
-		// what the hands do beyond the holsters and the reload. Each is its own
-		// row, and the buttons still do everything they did.
-		// The off hand grips the gun hand and pulls away: the gun changes hands.
-		AddOnOff("Pass the gun between hands", &m_bPassGun);
 		// A fast swing trails a little and a shot kicks the gun up (the game's
 		// own kick per weapon). Off by default: it changes how aiming feels.
 		{
@@ -724,6 +511,15 @@ LTBOOL CFolderVR::Build()
 		}
 		// With manual reload: an ejected or empty clip falls to the floor.
 		AddOnOff("Dropped magazines", &m_bMagazines);
+		break;
+	}
+
+	case FOLDER_ID_VR_WORLD:
+	{
+		// REACHING (VRPhysical.h, the second round): what the hands do in the
+		// world. Each is its own row, and the buttons still do everything they did.
+		// The off hand grips the gun hand and pulls away: the gun changes hands.
+		AddOnOff("Pass the gun between hands", &m_bPassGun);
 		// Point at a pickup, grip, pull back: it flies to the hand.
 		AddOnOff("Grab from a distance", &m_bGrabFar);
 		// Grip next to a grenade to hold it; let go to throw it back.
@@ -762,7 +558,7 @@ LTBOOL CFolderVR::Build()
 		}
 		pGap = AddTextItem(" ", 0, 0, LTFALSE, GetSmallFont());
 		if (pGap) pGap->Enable(LTFALSE);
-		CLTGUITextItemCtrl* pNote = AddTextItem("Change it any time: VR Options > Physical Play.", 0, 0, LTFALSE, GetSmallFont());
+		CLTGUITextItemCtrl* pNote = AddTextItem("Change it any time: Game Or Die > Game.", 0, 0, LTFALSE, GetSmallFont());
 		if (pNote) pNote->Enable(LTFALSE);
 		break;
 	}
@@ -961,13 +757,15 @@ void CFolderVR::OnFocus(LTBOOL bFocus)
 		if (m_nMenuDist > 300) m_nMenuDist = 300;
 		m_bSpectator   = (CVarF("VRSpectator", 1.0f) > 0.0f);
 		// PHYSICAL PLAY: every part is off by default.
-		m_bHolsters      = (CVarF("VRHolsters", 0.0f) > 0.0f);
+		m_nHolsterLayout = (CVarF("VRHolsterLayout", 0.0f) > 0.5f) ? 1 : 0;
+		m_nHolsterRow    = (CVarF("VRHolsters", 0.0f) > 0.0f) ? 1 + m_nHolsterLayout : 0;
 		m_nHolsterHeight = (int)(CVarF("VRHolsterHeight", 0.0f) + (CVarF("VRHolsterHeight", 0.0f) < 0.0f ? -0.5f : 0.5f)) + 15;
 		if (m_nHolsterHeight < 0)  m_nHolsterHeight = 0;
 		if (m_nHolsterHeight > 30) m_nHolsterHeight = 30;
 		m_bManualReload  = (CVarF("VRManualReload", 0.0f) > 0.0f);
 		m_bSwingMelee    = (CVarF("VRSwingMelee", 0.0f) > 0.0f);
 		m_bWristHud      = (CVarF("VRWristHud", 1.0f) > 0.0f);
+		m_bStreamDeck    = (CVarF("VRStreamDeck", 1.0f) > 0.0f);
 		m_bGlassesToFace = (CVarF("VRGlassesToFace", 0.0f) > 0.0f);
 		m_bThrowByHand   = (CVarF("VRThrowByHand", 0.0f) > 0.0f);
 		m_bTwoHanded     = (CVarF("VRTwoHanded", 1.0f) > 0.0f);
@@ -1082,11 +880,15 @@ void CFolderVR::OnFocus(LTBOOL bFocus)
 		WriteConsoleInt  ("VRMenuSize",      m_nMenuSize);
 		WriteConsoleInt  ("VRMenuDist",      m_nMenuDist);
 		WriteConsoleInt  ("VRSpectator",     (int)m_bSpectator);
-		WriteConsoleInt  ("VRHolsters",      (int)m_bHolsters);
+		if (m_nHolsterRow < 0 || m_nHolsterRow > 2) m_nHolsterRow = 0;
+		if (m_nHolsterRow > 0) m_nHolsterLayout = m_nHolsterRow - 1;	// Off keeps the layout for next time
+		WriteConsoleInt  ("VRHolsters",      m_nHolsterRow > 0 ? 1 : 0);
+		WriteConsoleInt  ("VRHolsterLayout", m_nHolsterLayout);
 		WriteConsoleFloat("VRHolsterHeight", (LTFLOAT)(m_nHolsterHeight - 15));
 		WriteConsoleInt  ("VRManualReload",  (int)m_bManualReload);
 		WriteConsoleInt  ("VRSwingMelee",    (int)m_bSwingMelee);
 		WriteConsoleInt  ("VRWristHud",      (int)m_bWristHud);
+		WriteConsoleInt  ("VRStreamDeck",    (int)m_bStreamDeck);
 		WriteConsoleInt  ("VRGlassesToFace", (int)m_bGlassesToFace);
 		WriteConsoleInt  ("VRThrowByHand",   (int)m_bThrowByHand);
 		WriteConsoleInt  ("VRTwoHanded",     (int)m_bTwoHanded);

@@ -63,11 +63,13 @@ public:
 	void	ApplyPhysicalPreset(int nPreset);
 protected:
 	int		PhysicalPresetNow() const;
-	LTBOOL	m_bHolsters;		// VRHolsters
+	int		m_nHolsterRow;		// the Holsters row: 0 off (VRHolsters 0), 1 hip, 2 shoulder rig
+	int		m_nHolsterLayout;	// VRHolsterLayout: 0 hip, 1 shoulder rig (kept while Off)
 	int		m_nHolsterHeight;	// VRHolsterHeight + 15, cm
 	LTBOOL	m_bManualReload;	// VRManualReload
 	LTBOOL	m_bSwingMelee;		// VRSwingMelee
 	LTBOOL	m_bWristHud;		// VRWristHud
+	LTBOOL	m_bStreamDeck;		// VRStreamDeck
 	LTBOOL	m_bGlassesToFace;	// VRGlassesToFace
 	LTBOOL	m_bThrowByHand;		// VRThrowByHand
 	LTBOOL	m_bTwoHanded;		// VRTwoHanded

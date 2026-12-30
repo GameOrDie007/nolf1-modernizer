@@ -21,6 +21,7 @@
 #include "FolderGame.h"
 #include "FolderPerformance.h"
 #include "FolderVR.h"
+#include "FolderGameOrDie.h"
 #include "FolderAdvDisplay.h"
 #include "FolderTexture.h"
 #include "FolderEffects.h"
@@ -440,7 +441,12 @@ void CFolderMgr::AddFolder(eFolderID folderID)
 	case FOLDER_ID_VR_WORLD:
 	case FOLDER_ID_VR_GRAPHICS:
 	case FOLDER_ID_VR_SAVES:
+	case FOLDER_ID_VR_ONLINE:
 		pFolder = debug_new(CFolderVR);
+		break;
+
+	case FOLDER_ID_GAMEORDIE:
+		pFolder = debug_new(CFolderGameOrDie);
 		break;
 
 	case FOLDER_ID_ADVDISPLAY:

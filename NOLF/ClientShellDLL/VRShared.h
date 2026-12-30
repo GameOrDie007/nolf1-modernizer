@@ -544,8 +544,9 @@ typedef void (__cdecl *VRPrimPublishFn)(const VRPrimFrame*);
 // all this frame (not even the mirrored support hand), ours are the hands.
 // ---------------------------------------------------------------------------
 #define VRHANDS_MAGIC		0x53444E48	// 'HNDS'
-#define VRHANDS_VERSION		1
-#define VRHANDS_MAX_VERTS	98304	// both hands, three a triangle: the Bond-build hand is 13,568 triangles (40,704) a hand; 24,576 dropped it whole
+#define VRHANDS_VERSION		2	// 2: four runs and room for the shoulder rig's leather (30 Dec 2026)
+#define VRHANDS_MAX_RUNS	4		// the two hands, then the shoulder rig's holster and pouch (VRPhysical::RigRun)
+#define VRHANDS_MAX_VERTS	135168	// 98304 for the hands + 36864 for the rig (about 11,800 triangles); three a triangle: the Bond-build hand is 13,568 triangles (40,704) a hand; 24,576 dropped it whole
 #define VRHANDS_F_HIDEGUNHANDS	(1u << 0)
 
 #pragma pack(push, 4)
@@ -569,9 +570,9 @@ struct VRHandsFrame
 	uint32_t	nVersion;
 	uint32_t	nFrame;
 	uint32_t	nFlags;			// VRHANDS_F_*
-	uint32_t	nRuns;			// 0..2
+	uint32_t	nRuns;			// 0..VRHANDS_MAX_RUNS
 	uint32_t	nVerts;
-	VRHandRun	runs[2];
+	VRHandRun	runs[VRHANDS_MAX_RUNS];
 	VRHandVert	verts[VRHANDS_MAX_VERTS];
 };
 #pragma pack(pop)
